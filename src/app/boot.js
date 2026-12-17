@@ -52,6 +52,10 @@ const newsHistoryStore = newsHistoryPersistence ? new PersistentNewsHistoryStore
 // と同じくconfig reloadをまたいで生存させるためmodule scopeで1回だけ生成する。
 const topicHistoryPersistence = useElectronNewsHistory ? createElectronNewsHistoryPersistence({ kind: "topics" }) : null;
 const topicHistoryStore = topicHistoryPersistence ? new PersistentNewsHistoryStore({ persistence: topicHistoryPersistence }) : new MemoryNewsHistoryStore();
+// issue #246: NewsScheduleRunnerの発火state。runtime再構築で空へ戻るとtolerance window内の
+// 時刻slotが設定画面の開閉だけで再発火しニュースrunがやり直されるため、newsHistoryStoreと
+// 同じくmodule scopeで1回だけ生成しruntime generationをまたいで共有する。
+const newsScheduleState = { firedAt: new Map(), runTimestamps: [], lastFiredAt: null };
 const manualSource = new ManualCommentSource();
 const runtimeController = new BrowserRuntimeController();
 
@@ -960,6 +964,7 @@ appRuntime = new AppRuntime({
     commentStore,
     newsHistoryStore,
     topicHistoryStore,
+    newsScheduleState,
     manualSource,
     platform,
     // issue #257 Phase 2 (#261): Browser版・実IPC未接続の場合はundefinedのまま渡し、

@@ -23,7 +23,12 @@ const defaultSetInterval = (fn, ms) => setInterval(fn, ms);
 const defaultClearInterval = (id) => clearInterval(id);
 
 export class NewsScheduleRunner {
-  constructor({ getConfig, automationCoordinator, getReader, isCurrent = () => true, clock = () => Date.now(), log = () => {}, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS, setIntervalFn = defaultSetInterval, clearIntervalFn = defaultClearInterval }) {
+  // issue #246: state (firedAt/runTimestamps/lastFiredAt) はruntime再構築をまたいで
+  // 維持する必要がある。再構築のたびに空へ戻ると、tolerance window内の時刻slotが
+  // 設定画面を開き直すだけで再発火し、ニュースrunが先頭からやり直される (#246の
+  // 再現機構)。boot.js側でmodule scopeに1回だけ生成しdeps経由で注入する。
+  // 未指定の場合 (test等) は従来どおりinstance-local。
+  constructor({ getConfig, automationCoordinator, getReader, isCurrent = () => true, clock = () => Date.now(), log = () => {}, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS, setIntervalFn = defaultSetInterval, clearIntervalFn = defaultClearInterval, state = null }) {
     this.getConfig = getConfig;
     this.automationCoordinator = automationCoordinator;
     this.getReader = getReader;
@@ -34,9 +39,7 @@ export class NewsScheduleRunner {
     this.setIntervalFn = setIntervalFn;
     this.clearIntervalFn = clearIntervalFn;
     this.timer = null;
-    this.firedAt = new Map(); // slotKey -> firedAtMs (二重発火防止 + 定期prune)
-    this.runTimestamps = []; // 直近1時間のfired時刻 (maxRunsPerHour判定用)
-    this.lastFiredAt = null;
+    this.state = state ?? { firedAt: new Map(), runTimestamps: [], lastFiredAt: null };
   }
 
   start() {
@@ -60,27 +63,29 @@ export class NewsScheduleRunner {
 
     const now = this.clock();
     this.#prune(now);
-    const runsInLastHour = this.runTimestamps.filter((t) => now - t < HOUR_MS).length;
+    const runsInLastHour = this.state.runTimestamps.filter((t) => now - t < HOUR_MS).length;
     const due = resolveDueSlot({
       slots: schedule.slots,
       now: new Date(now),
-      firedSlotKeys: new Set(this.firedAt.keys()),
-      lastFiredAt: this.lastFiredAt,
+      firedSlotKeys: new Set(this.state.firedAt.keys()),
+      lastFiredAt: this.state.lastFiredAt,
       cooldownMinutes: schedule.cooldownMinutes ?? 0,
       maxRunsPerHour: schedule.maxRunsPerHour ?? null,
       runsInLastHour,
     });
     if (!due) return;
 
-    this.firedAt.set(due.slotKey, now);
-    this.lastFiredAt = now;
-    this.runTimestamps.push(now);
+    this.state.firedAt.set(due.slotKey, now);
+    this.state.lastFiredAt = now;
+    this.state.runTimestamps.push(now);
     this.log(`ニュース時刻slot「${due.slot.id}」が発火しました`);
     this.automationCoordinator.run("news", reader);
   }
 
   #prune(now) {
-    for (const [key, firedAt] of this.firedAt) if (now - firedAt > KEEP_FIRED_KEYS_MS) this.firedAt.delete(key);
-    this.runTimestamps = this.runTimestamps.filter((t) => now - t < HOUR_MS);
+    for (const [key, firedAt] of this.state.firedAt) if (now - firedAt > KEEP_FIRED_KEYS_MS) this.state.firedAt.delete(key);
+    // 代入でshared objectのpropertyを差し替える — 参照先object自体は共有されたままなので、
+    // 次のruntime generationへも正しく引き継がれる。
+    this.state.runTimestamps = this.state.runTimestamps.filter((t) => now - t < HOUR_MS);
   }
 }

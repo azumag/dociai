@@ -571,7 +571,7 @@ export async function buildDociaiRuntime({ config, generation, deps, define, exp
   // 即returnするだけなので、既存挙動への影響は無い (opt-inのみ)。
   define(
     "newsScheduleRunner",
-    () => new NewsScheduleRunner({ getConfig: () => config, automationCoordinator, getReader: () => newsReader, isCurrent, log: deps.log }),
+    () => new NewsScheduleRunner({ getConfig: () => config, automationCoordinator, getReader: () => newsReader, isCurrent, log: deps.log, ...(deps.newsScheduleState ? { state: deps.newsScheduleState } : {}) }),
     (instance) => ({ start: () => instance.start(), stop: () => instance.stop() }),
   );
 
