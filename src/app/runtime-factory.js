@@ -30,6 +30,7 @@ import { CooldownTracker } from "../triggers/cooldown-tracker.js";
 import { GlobalActionBudget } from "../actions/global-action-budget.js";
 import { ActionRateLimiter } from "../actions/action-rate-limiter.js";
 import { ActionRunner } from "../actions/action-runner.js";
+import { OverlayCueDispatcher, createObsOverlayTransport } from "../overlay/overlay-cue-dispatcher.js";
 import { runProductionStreamEvent } from "../simulation/stream-event-simulator.js";
 
 const nonNullEntries = (value) => Object.fromEntries(Object.entries(value ?? {}).filter(([, entry]) => entry != null));
@@ -120,6 +121,18 @@ export function selectPlatformAdapter(globalScope = globalThis) {
     // simply never subscribes when this is false.
     hasStreamEventsService: () => typeof globalScope.dociai?.streamEvents?.list === "function",
     subscribeStreamEvents: (listener) => subscribeStreamEventsThroughElectron(listener),
+    // Issue #200: overlay asset playback (Electron-only — Browser mode has no asset registry at
+    // all, and cues referencing assets simply resolve to asset-missing there). These follow the
+    // same globalThis.dociai boundary every other service above already uses.
+    hasOverlayAssetService: () => typeof globalScope.dociai?.overlayAssets?.getPlaybackHandle === "function",
+    inspectOverlayAsset: async (assetId) => {
+      const result = await globalScope.dociai?.overlayAssets?.inspect?.({ assetId });
+      return result?.ok ? result.value?.asset ?? null : null;
+    },
+    getOverlayAssetPlaybackHandle: async (assetId) => {
+      const result = await globalScope.dociai?.overlayAssets?.getPlaybackHandle?.({ assetId });
+      return result?.ok ? result.value ?? null : null;
+    },
   });
 }
 
@@ -174,6 +187,33 @@ function buildEventTriggerRunner({ config, deps, generation, isCurrent, personaR
   const cooldownTracker = new CooldownTracker();
   const rateLimiter = new ActionRateLimiter();
   const globalActionBudget = new GlobalActionBudget();
+  // Issue #200: the overlay cue runtime shares this generation's lifetime exactly — same
+  // generation number, same broadcast path the legacy obs notifications already use (adapted onto
+  // the versioned protocol shape inside createObsOverlayTransport), torn down in dispose() below
+  // so a config reload stops every active cue and drops the queue as stale-generation. The asset
+  // adapter resolves through the Main-process asset service over the existing IPC surface (never
+  // a reimplemented registry); in Browser mode it stays null and cues skip asset-missing.
+  const overlayAssetResolver = deps.platform.hasOverlayAssetService?.()
+    ? async (assetId, kind) => {
+        const playback = await deps.platform.getOverlayAssetPlaybackHandle(assetId);
+        if (!playback?.handle) return null;
+        const asset = await deps.platform.inspectOverlayAsset(assetId).catch(() => null);
+        return {
+          assetHandle: playback.handle,
+          mimeType: playback.mimeType ?? asset?.mimeType ?? (kind === "visual" ? "image/unknown" : "audio/unknown"),
+          width: asset?.image?.width,
+          height: asset?.image?.height,
+          durationMs: asset?.audio?.durationMs,
+        };
+      }
+    : null;
+  const overlayDispatcher = new OverlayCueDispatcher({
+    transport: createObsOverlayTransport({ broadcast: (type, payload) => deps.broadcast(type, payload) }),
+    resolveAsset: overlayAssetResolver,
+    generation,
+    clock: () => Date.now(),
+    log: deps.log,
+  });
   const actionRunner = new ActionRunner({
     runtime: deps.runtimeController,
     globalActionBudget,
@@ -182,6 +222,7 @@ function buildEventTriggerRunner({ config, deps, generation, isCurrent, personaR
     getConnector: (id) => connectors.get(id),
     speechQueue,
     obs: { publish: (type, payload) => deps.broadcast(type, payload) },
+    overlayDispatcher,
     dispatch: (event) => deps.onEventTriggerAction?.(event),
     clock: () => Date.now(),
     commonRules: config.context?.commonRules,
@@ -224,6 +265,7 @@ function buildEventTriggerRunner({ config, deps, generation, isCurrent, personaR
     cooldownTracker,
     rateLimiter,
     globalActionBudget,
+    overlayDispatcher,
     start() {
       if (!deps.platform.hasStreamEventsService?.()) return; // Browser mode / no IPC bridge
       state.unsubscribe = deps.platform.subscribeStreamEvents((published) => { void handle(published); });
@@ -232,6 +274,7 @@ function buildEventTriggerRunner({ config, deps, generation, isCurrent, personaR
       state.unsubscribe?.();
       state.unsubscribe = null;
       cooldownTracker.clear();
+      overlayDispatcher.dispose();
     },
     status() {
       return { triggerCount: triggers.length, subscribed: Boolean(state.unsubscribe), lastEventAt: state.lastEventAt, lastError: state.lastError ? (state.lastError instanceof Error ? state.lastError.message : String(state.lastError)) : null };
