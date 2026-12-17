@@ -72,12 +72,16 @@ export class SettingsUI {
   // splitConnectorSecretsで分離) を使えない — config-validation.js が captions.obs.password の
   // 存在自体をerrorとして拒否する (平文でconfigに残る経路を1つも作らないため) ので、draftへ
   // 置いた瞬間に保存がブロックされてしまう。Browser版では未指定のままなので入力欄も出ない。
-  constructor({ getCurrent = () => null, onApply = () => {}, log = () => {}, onSetSecret = null, onSecretStatus = null } = {}) {
+  constructor({ getCurrent = () => null, onApply = () => {}, log = () => {}, onSetSecret = null, onSecretStatus = null, newsHistorySummary = null, onClearNewsHistory = null } = {}) {
     this.getCurrent = getCurrent;
     this.onApply = onApply;
     this.log = log;
     this.onSetSecret = onSetSecret;
     this.onSecretStatus = onSecretStatus;
+    // issue #245: 重複排除履歴の確認・クリア。{news, topics} の件数を返すgetterと、
+    // kindを受けてクリアするcallback。未接続 (browser等で永続化無し) でも表示自体は行う。
+    this.newsHistorySummary = newsHistorySummary;
+    this.onClearNewsHistory = onClearNewsHistory;
     this._captionSecretStatus = null;
     this.draft = null;
     this.activeTab = "connectors";
@@ -1634,6 +1638,89 @@ export class SettingsUI {
     return poolWrap;
   }
 
+  // ---- 重複排除履歴の確認・クリア (issue #245) ----
+  #renderNewsHistory() {
+    if (!this.newsHistorySummary) return;
+    const summary = this.newsHistorySummary() ?? {};
+    const title = document.createElement("div");
+    title.className = "card-title";
+    title.textContent = "読み上げ履歴";
+    const { card, body: cardBody } = this.#card([title]);
+
+    const desc = document.createElement("p");
+    desc.className = "muted settings-note";
+    const fmt = (ts) => (ts == null ? "なし" : new Date(ts).toLocaleString());
+    const lines = [];
+    lines.push(`保存方式: ${summary.persisted ? "端末に保存 (アプリ再起動後も維持)" : "このセッションのみ (アプリ終了で消去)"}`);
+    for (const [kind, label] of [["news", "ニュース"], ["topics", "お題"]]) {
+      const h = summary[kind] ?? { count: 0, byOutcome: {}, oldest: null, newest: null };
+      const o = h.byOutcome ?? {};
+      lines.push(`${label}: ${h.count ?? 0}件 (配信済み ${o.delivered ?? 0} / spam ${o.spam ?? 0} / 失敗 ${o.failed_permanent ?? 0})`);
+      if ((h.count ?? 0) > 0) lines.push(`  最古: ${fmt(h.oldest)} / 最新: ${fmt(h.newest)}`);
+    }
+    lines.push("保持上限: 500件・30日 (超過分は古いものから自動削除)");
+    desc.textContent = lines.join("\n");
+    desc.style.whiteSpace = "pre-line";
+    cardBody.append(desc);
+
+    const buttons = document.createElement("div");
+    buttons.className = "button-row";
+    for (const [kind, label] of [["news", "ニュース履歴をすべてクリア"], ["topics", "お題履歴をすべてクリア"]]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary";
+      btn.textContent = label;
+      btn.disabled = !this.onClearNewsHistory;
+      btn.addEventListener("click", async () => {
+        // 誤操作防止の確認dialog (issue #245)。キャンセルを既定フォーカスにし、
+        // 削除中はボタンをdisabledにして多重送信を防ぐ。
+        const confirmed = await this.#confirmHistoryClear(kind);
+        if (!confirmed) return;
+        btn.disabled = true;
+        try {
+          this.onClearNewsHistory?.(kind);
+        } finally {
+          this.#render();
+        }
+      });
+      buttons.append(btn);
+    }
+    cardBody.append(buttons);
+    this._body.append(card);
+  }
+
+  #confirmHistoryClear(kind) {
+    return new Promise((resolve) => {
+      const label = kind === "topics" ? "お題" : "ニュース";
+      const dialog = document.createElement("dialog");
+      dialog.className = "discard-changes-dialog";
+      const title = document.createElement("h2");
+      title.textContent = `${label}の読み上げ履歴をすべて削除しますか？`;
+      const detail = document.createElement("p");
+      detail.textContent = "削除後は、過去に読み上げた記事が再び読み上げ候補になることがあります。";
+      const actions = document.createElement("div");
+      actions.className = "settings-actions";
+      const finish = (choice) => { dialog.close(); dialog.remove(); resolve(choice); };
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn-ghost";
+      cancel.textContent = "キャンセル";
+      cancel.autofocus = true;
+      cancel.onclick = () => finish(false);
+      const execute = document.createElement("button");
+      execute.type = "button";
+      execute.className = "btn-primary";
+      execute.textContent = "削除する";
+      execute.onclick = () => finish(true);
+      dialog.addEventListener("cancel", (event) => { event.preventDefault(); finish(false); });
+      actions.append(cancel, execute);
+      dialog.append(title, detail, actions);
+      document.body.append(dialog);
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
   #renderNews() {
     const n = this.draft.news ?? { enabled: false, sources: [], mode: "topic" };
     if (!this.draft.news) this.draft.news = n;
@@ -1670,6 +1757,7 @@ export class SettingsUI {
     cardBody.append(this.#pathField("corsProxy", "news.corsProxy", { value: n.corsProxy ?? "", attrs: { spellcheck: "false" } }));
     cardBody.append(this.#pathField("style", "news.style", { value: n.style ?? "", textarea: true, rows: 2 }));
     this._body.append(card);
+    this.#renderNewsHistory();
 
     this._body.append(this.#listHeader("ニュースソース"));
     const addButton = this.#listAddButton("news-sources", "ニュースソース", () => {

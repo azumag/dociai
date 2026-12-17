@@ -33,6 +33,7 @@ import type { CaptionSession } from "../services/captions/caption-session";
 import { readCaptionsConfig } from "../services/captions/captions-config";
 import { probeNativeRuntime } from "../services/translation/native-runtime-probe";
 import type { StreamEventBus } from "../services/stream-events/stream-event-bus";
+import { NewsHistoryRepository, validateNewsHistorySaveInput } from "../services/news/news-history-repository";
 import type { TwitchComposition } from "../services/twitch/twitch-composition";
 import type { UpdateService } from "../services/update/update-service";
 import type { OverlayAssetService } from "../services/overlay-assets/overlay-asset-service";
@@ -322,6 +323,23 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
   register(CHANNELS.CAPTIONS_START, (event, input) => { expectNoInput(input); return options.captionSession.start(); }, options, ["console"]);
   register(CHANNELS.CAPTIONS_STOP, (event, input) => { expectNoInput(input); return options.captionSession.stop(); }, options, ["console"]);
   register(CHANNELS.CAPTIONS_TEST, (event, input) => options.captionSession.testCaption(parseCaptionTestInput(input).text), options, ["console"]);
+  // issue #245: ニュース/topics重複排除履歴の永続化。kindごとに `<userData>/news-history.json` /
+  // `topic-history.json` へ snapshot 保存する。renderer の PersistentNewsHistoryStore から
+  // 起動時load + mutation時saveで使われる。console window専用 (OBS overlay は読み上げpipelineを持たない)。
+  const newsHistoryRepoFor = (kind: unknown): NewsHistoryRepository => {
+    if (kind !== undefined && kind !== "news" && kind !== "topics") throw new PublicIpcError("INVALID_INPUT", "kindが不正です");
+    return new NewsHistoryRepository(kind === "topics" ? options.paths.topicHistoryFile : options.paths.newsHistoryFile);
+  };
+  register(CHANNELS.NEWS_HISTORY_LOAD, async (event, input) => {
+    const payload = input === undefined || input === null ? {} : expectRecord(input, "news history load");
+    const loaded = await newsHistoryRepoFor(payload.kind).load();
+    return { records: loaded.records, recovered: loaded.recovered };
+  }, options, ["console"]);
+  register(CHANNELS.NEWS_HISTORY_SAVE, async (event, input) => {
+    const payload = expectRecord(input, "news history save");
+    const records = validateNewsHistorySaveInput(payload);
+    return newsHistoryRepoFor(payload.kind).save(records);
+  }, options, ["console"]);
   register(CHANNELS.STREAM_EVENTS_LIST, (event, input) => {
     const payload = input === undefined || input === null ? {} : expectRecord(input, "stream events list");
     let limit: number | undefined;

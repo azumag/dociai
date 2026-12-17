@@ -172,6 +172,10 @@ export type DociaiApi = {
     stop(): Promise<Result<CaptionStatus>>;
     testCaption(text: string): Promise<Result<{ sent: boolean; reason?: string }>>;
   };
+  newsHistory: {
+    load(input?: { kind?: "news" | "topics" }): Promise<Result<{ records: unknown[] }>>;
+    save(input: { kind?: "news" | "topics"; records: unknown[] }): Promise<Result<{ saved: true; count: number }>>;
+  };
   streamEvents: {
     list(input?: StreamEventListInput): Promise<Result<StreamEventListResult>>;
     clear(): Promise<Result<{ cleared: boolean }>>;

@@ -17,6 +17,8 @@ export type AppPaths = {
   overlayAssetTmpDir: string;
   overlayAssetRegistryFile: string;
   overlayAssetRegistryBackupFile: string;
+  newsHistoryFile: string;
+  topicHistoryFile: string;
 };
 
 export function resolveAppPaths(userDataDir: string): AppPaths {
@@ -36,6 +38,8 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     overlayAssetTmpDir: path.join(userDataDir, "overlay-assets", "tmp"),
     overlayAssetRegistryFile: path.join(userDataDir, "overlay-assets", "registry.json"),
     overlayAssetRegistryBackupFile: path.join(userDataDir, "overlay-assets", "registry.json.bak"),
+    newsHistoryFile: path.join(userDataDir, "news-history.json"),
+    topicHistoryFile: path.join(userDataDir, "topic-history.json"),
   };
 }
 

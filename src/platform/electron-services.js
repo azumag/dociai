@@ -100,6 +100,12 @@ export function hasElectronTwitchService() { return typeof globalThis.dociai?.tw
 // established "duplicate the string per dociai.events.subscribe(type, ...) call site" convention
 // (see twitch-ui-events.js's own header comment), not a new pattern.
 export function hasElectronStreamEventsService() { return typeof globalThis.dociai?.streamEvents?.list === "function"; }
+
+// ニュース重複排除履歴の永続化 (issue #245) — main の `<userData>/news-history.json` /
+// `topic-history.json` repository へのload/save。kindは "news" (既定) または "topics"。
+export function hasElectronNewsHistoryService() { return typeof globalThis.dociai?.newsHistory?.load === "function"; }
+export async function loadNewsHistoryThroughElectron(kind = "news") { return globalThis.dociai.newsHistory.load({ kind }); }
+export async function saveNewsHistoryThroughElectron(records, kind = "news") { return globalThis.dociai.newsHistory.save({ kind, records }); }
 export function subscribeStreamEventsThroughElectron(listener) { return globalThis.dociai.events.subscribe("stream-event", listener); }
 
 // Auto-update (macOS-only for now — electron/main/services/update/update-service.ts). `dociai.update`
