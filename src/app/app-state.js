@@ -22,6 +22,7 @@ export function createAppState(overrides = {}) {
     micBargeInEnabled: true,
     newsRuntimeEnabled: true,
     topicsRuntimeEnabled: true,
+    streamTopicRuntimeEnabled: true,
     lastDebug: null,
     lastNewsAttribution: null,
     obs: null,

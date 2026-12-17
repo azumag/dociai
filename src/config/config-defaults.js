@@ -85,6 +85,23 @@ export function applyConfigDefaults(config) {
   // セクションを追加しても既存configの動作は一切変わらない (src/app/runtime-factory.jsの
   // handleTrigger参照)。
   copy.automation = { sharedTriggerMode: "both", ...(copy.automation ?? {}) };
+  // issue #293: 雑談の「只今のトピック」要約。既定OFFのopt-in機能 (配信に映るため)。
+  // schemaVersionを上げずここへ追加するだけで既存configの挙動は変わらない。
+  // intervalSeconds/minNewComments は 0 でその条件を無効化し、両方0なら手動更新のみ。
+  copy.streamTopic = {
+    enabled: false,
+    intervalSeconds: 180,
+    minNewComments: 15,
+    windowSeconds: 300,
+    maxItems: 100,
+    maxChars: 200,
+    staleSeconds: 600,
+    includeManual: true,
+    showOnOverlay: true,
+    persona: "",
+    connector: "",
+    ...(copy.streamTopic ?? {}),
+  };
   // issue #282: 配信者の日本語音声をChromeで文字起こし・英訳し、OBS WebSocketの
   // SendStreamCaption経由でTwitch公式クローズドキャプションへ送る。既定OFFのopt-in機能なので、
   // schemaVersionを上げずここへ追加するだけで既存configの挙動は変わらない。

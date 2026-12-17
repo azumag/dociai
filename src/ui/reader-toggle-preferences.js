@@ -29,6 +29,7 @@ export function loadReaderToggles(storage = defaultStorage()) {
     const out = {};
     if (typeof parsed?.newsRuntimeEnabled === "boolean") out.newsRuntimeEnabled = parsed.newsRuntimeEnabled;
     if (typeof parsed?.topicsRuntimeEnabled === "boolean") out.topicsRuntimeEnabled = parsed.topicsRuntimeEnabled;
+    if (typeof parsed?.streamTopicRuntimeEnabled === "boolean") out.streamTopicRuntimeEnabled = parsed.streamTopicRuntimeEnabled;
     return out;
   } catch {
     // 壊れたJSON等は「保存なし」と同じ扱いにする (呼び出し側の既定値trueにフォールバック)。
@@ -36,10 +37,10 @@ export function loadReaderToggles(storage = defaultStorage()) {
   }
 }
 
-export function saveReaderToggles({ newsRuntimeEnabled, topicsRuntimeEnabled }, storage = defaultStorage()) {
+export function saveReaderToggles({ newsRuntimeEnabled, topicsRuntimeEnabled, streamTopicRuntimeEnabled }, storage = defaultStorage()) {
   if (!storage) return;
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify({ newsRuntimeEnabled, topicsRuntimeEnabled }));
+    storage.setItem(STORAGE_KEY, JSON.stringify({ newsRuntimeEnabled, topicsRuntimeEnabled, streamTopicRuntimeEnabled }));
   } catch {
     // 永続化の失敗 (quota超過等) でアプリの動作を止めない — 次回起動時は既定値に戻るだけ。
   }

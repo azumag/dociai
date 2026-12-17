@@ -13,6 +13,7 @@ import { createNewsPipelineCoordinator } from "../news/news-pipeline-coordinator
 import { NewsScheduleRunner } from "../news/delivery/news-schedule-runner.js";
 import { createNewsDeliveryStage } from "../news/stages/deliver-stage.js";
 import { TopicReader } from "../topic-reader.js";
+import { StreamTopicTracker } from "../stream-topic/stream-topic-tracker.js";
 import { BufferedReader, GeneratedSpeechBuffer } from "../readers/generated-speech-buffer.js";
 import { isCancellation } from "../runtime/request-registry.js";
 import { TriggerEngine } from "../trigger-engine.js";
@@ -327,6 +328,29 @@ export async function buildDociaiRuntime({ config, generation, deps, define, exp
   const webResearcher = define("webResearcher", () => new WebResearcher({ config, getConnector: (id) => connectors.get(id) }));
   const contextBuilder = define("contextBuilder", () => new ContextBuilder({ commentStore: deps.commentStore, screenContext, config }));
 
+  // issue #293: 雑談「只今のトピック」tracker。入力は (a) addComment (視聴者/手動コメント)
+  // と (b) responseCoordinator の reply publish (コメント応答のAI返答) の2経路だけから
+  // 集める — ニュース/お題読み上げのreplyはresponseCoordinatorを通らずboot.js側で直接
+  // broadcastされるため、ここへは混ざらない (仕様 §1 の除外要件)。生成は読み上げキューに
+  // 載せない独立系統で、publishはOBS overlay用cueとしてbroadcastへ流す。
+  const streamTopicTracker = define(
+    "streamTopicTracker",
+    () => new StreamTopicTracker({
+      config,
+      getConnector: (id) => connectors.get(id),
+      personaRouter,
+      runtime: deps.runtimeController,
+      getGeneration: () => generation,
+      publish: (payload) => { if (isCurrent()) deps.broadcast("topic", payload); },
+      isRuntimeEnabled: () => deps.isStreamTopicRuntimeEnabled?.() ?? true,
+      log: deps.log,
+    }),
+    (instance) => ({
+      start: () => { if (config.streamTopic?.enabled) instance.start(); },
+      dispose: () => instance.dispose(),
+    }),
+  );
+
   const responseCoordinator = define(
     "responseCoordinator",
     () => new ResponseCoordinator({
@@ -337,7 +361,10 @@ export async function buildDociaiRuntime({ config, generation, deps, define, exp
       contextBuilder,
       webResearcher,
       speechQueue,
-      publish: (type, payload) => deps.broadcast(type, { ...payload, color: payload.personaId ? personaColorFor(config, payload.personaId) : payload.color }),
+      publish: (type, payload) => {
+        if (type === "reply") streamTopicTracker.observeInput({ kind: "reply", personaName: payload.personaName, text: payload.text, time: payload.time });
+        deps.broadcast(type, { ...payload, color: payload.personaId ? personaColorFor(config, payload.personaId) : payload.color });
+      },
       dispatch: deps.dispatch,
       onError: (error, persona) => deps.onResponseError(error, persona),
     }),
@@ -593,6 +620,7 @@ export async function buildDociaiRuntime({ config, generation, deps, define, exp
 
   const addComment = expose("addComment", (raw) => {
     const comment = deps.commentStore.add(raw);
+    streamTopicTracker.observeInput({ kind: "comment", author: comment.author, text: comment.text, source: comment.source, emotes: comment.emotes ?? null, time: Date.now() });
     deps.broadcast("comment", { author: comment.author, text: comment.text, time: Date.now() });
     commentSpeechPipeline.submit(comment);
     triggerEngine.handleComment(comment);

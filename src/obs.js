@@ -44,8 +44,20 @@ function renderAttribution(payload) {
   attributionHideTimer = setTimeout(() => { $("#obs-attribution").hidden = true; }, remainingMs);
 }
 
+// issue #293: 「只今のトピック」cue。visible:false (操作卓で停止/非表示) なら即隠し、
+// stale フラグで淡色化する。snapshot 再送 (再接続直後) でも同じ描画を通る。
+function renderTopic(payload) {
+  const card = $("#obs-topic");
+  if (!card) return;
+  if (payload.visible === false || !payload.text) { card.hidden = true; return; }
+  $("#obs-topic-text").textContent = payload.text;
+  card.classList.toggle("stale", payload.stale === true);
+  card.hidden = false;
+}
+
 function render(type, payload) {
   if (!received) { received = true; $("#obs-waiting").hidden = true; }
+  if (type === "topic") renderTopic(payload);
   if (type === "comment") { $("#obs-comment-author").textContent = payload.author; $("#obs-comment-text").textContent = payload.text; $("#obs-comment").hidden = false; }
   if (type === "reply") { const reply = $("#obs-reply"); reply.style.setProperty("--persona-color", payload.color ?? ""); $("#obs-reply-persona").textContent = payload.personaName; $("#obs-reply-text").textContent = payload.text; reply.hidden = false; }
   if (type === "speech") { const speaking = payload.state === "speaking"; $("#obs-speaking").hidden = !speaking; if (speaking) $("#obs-speaking-name").textContent = `ON AIR — ${payload.personaName}`; }
@@ -58,7 +70,7 @@ const client = new ObsClient({
     send: (message) => transport.send(message), stop: () => transport.stop(),
   },
   onState(status) { connection.textContent = ({ connected: "接続済み", stale: "再接続中（表示は保持）", disconnected: "操作卓未接続", incompatible: "protocol 非互換", error: "通信エラー", waiting: "接続待機中" })[status] ?? status; connection.dataset.state = status; },
-  onSnapshot(snapshot) { if (snapshot.comment) render("comment", snapshot.comment); if (snapshot.reply) render("reply", snapshot.reply); if (snapshot.speech) render("speech", snapshot.speech); if (snapshot.attribution) render("news-attribution", snapshot.attribution); },
+  onSnapshot(snapshot) { if (snapshot.comment) render("comment", snapshot.comment); if (snapshot.reply) render("reply", snapshot.reply); if (snapshot.speech) render("speech", snapshot.speech); if (snapshot.attribution) render("news-attribution", snapshot.attribution); if (snapshot.topic) render("topic", snapshot.topic); },
 });
 client.start();
 setInterval(() => { client.heartbeat(); client.tick(); }, 1_000);

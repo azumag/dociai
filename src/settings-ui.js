@@ -317,6 +317,7 @@ export class SettingsUI {
       ["commentReader", "コメント読み上げ", "全コメントを音声で読み上げ"],
       ["news", "ニュース", "RSS / 要約"],
       ["topics", "話題", "Todoist / 配信ネタ"],
+      ["streamTopic", "只今のトピック", "雑談の1行要約"],
       ["sources", "コメントソース", "Twitch 等"],
       ["captions", "英語CC", "Twitch 英語字幕"],
     ];
@@ -444,6 +445,7 @@ export class SettingsUI {
     else if (tab === "commentReader") this.#renderCommentReader();
     else if (tab === "news") this.#renderNews();
     else if (tab === "topics") this.#renderTopics();
+    else if (tab === "streamTopic") this.#renderStreamTopic();
     else if (tab === "sources") this.#renderSources();
     else if (tab === "captions") this.#renderCaptions();
     this._body.scrollTop = 0;
@@ -1791,6 +1793,54 @@ export class SettingsUI {
   }
 
   // ---- topics ----
+  // issue #293: 雑談「只今のトピック」。配信に映る overlay 表示を含むため既定OFF。
+  // クラウド (外部) connector が解決される場合は、要約入力 (視聴者コメント) が外部送信される
+  // 旨をカード内に明示する — コメント応答と同じ注意書き路線。
+  #renderStreamTopic() {
+    const st = this.draft.streamTopic ?? { enabled: false };
+    if (!this.draft.streamTopic) this.draft.streamTopic = st;
+    const personaIds = (this.draft.personas ?? []).map((p) => p.id);
+    const connectorIds = Object.keys(this.draft.connectors ?? {});
+
+    const title = document.createElement("div");
+    title.className = "card-title";
+    title.textContent = "只今のトピック (雑談サマリー)";
+    const { card, body: cardBody } = this.#card([title]);
+
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "直近の雑談 (視聴者コメント・AI応答・手動入力) を1行に要約し、OBS overlay と操作卓へ表示します。音声読み上げには載せません。要約はメモリのみで永続化せず、視聴者名・@メンション・URLは出力から除去します。";
+    cardBody.append(note);
+
+    const g = document.createElement("div");
+    g.className = "card-grid";
+    g.append(this.#pathCheckbox("enabled (配信 overlay に表示されます)", "streamTopic.enabled", { value: st.enabled ?? false }));
+    g.append(this.#pathSelect("persona", ["", ...personaIds], "streamTopic.persona", { value: st.persona ?? "" }));
+    g.append(this.#pathSelect("connector", ["", ...connectorIds], "streamTopic.connector", { value: st.connector ?? "" }));
+    g.append(this.#pathField("intervalSeconds (0=無効)", "streamTopic.intervalSeconds", { type: "number", value: st.intervalSeconds ?? 180 }));
+    g.append(this.#pathField("minNewComments (0=無効)", "streamTopic.minNewComments", { type: "number", value: st.minNewComments ?? 15 }));
+    g.append(this.#pathField("windowSeconds", "streamTopic.windowSeconds", { type: "number", value: st.windowSeconds ?? 300 }));
+    g.append(this.#pathField("maxItems", "streamTopic.maxItems", { type: "number", value: st.maxItems ?? 100 }));
+    g.append(this.#pathField("maxChars", "streamTopic.maxChars", { type: "number", value: st.maxChars ?? 200 }));
+    g.append(this.#pathField("staleSeconds (0=淡色化しない)", "streamTopic.staleSeconds", { type: "number", value: st.staleSeconds ?? 600 }));
+    g.append(this.#pathCheckbox("includeManual (手動入力を含める)", "streamTopic.includeManual", { value: st.includeManual ?? true }));
+    g.append(this.#pathCheckbox("showOnOverlay (obs.htmlへ表示)", "streamTopic.showOnOverlay", { value: st.showOnOverlay ?? true }));
+    cardBody.append(g);
+
+    // 解決されるconnectorがクラウド (外部) の場合の注意書き。ollama/openai-compatibleは
+    // ローカル運用がありうるが、openai-compatibleはエンドポイント次第なので外部扱いに含めない
+    // 判定は困難 — ここでは明示的なクラウドprovider (openai/openrouter/minimax) のみ警告する。
+    const connectorId = st.connector || (this.draft.personas ?? []).find((p) => p.id === (st.persona || this.draft.router?.defaultPersona))?.connector;
+    const provider = connectorId ? this.draft.connectors?.[connectorId]?.provider : null;
+    if (st.enabled && ["openai", "openrouter", "minimax"].includes(provider)) {
+      const warning = document.createElement("p");
+      warning.className = "settings-warning";
+      warning.textContent = `connector "${connectorId}" (${provider}) は外部サービスのため、要約入力となる視聴者コメントとAI応答が外部へ送信されます。`;
+      cardBody.append(warning);
+    }
+    this._body.append(card);
+  }
+
   #renderTopics() {
     const t = this.draft.topics ?? { enabled: false, sources: [] };
     if (!this.draft.topics) this.draft.topics = t;

@@ -989,6 +989,22 @@ body.obs.transparent { background: transparent; }
 .obs-attribution-title { font-weight: 700; margin-bottom: 3px; color: var(--ink-dim); }
 .obs-attribution-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 
+/* issue #293: 「只今のトピック」カード (obs.html)。配信に映る前提で個人名を含まない
+   1行の話題だけを出す。stale (無発話・無コメントが staleSeconds 継続) で淡色化する。 */
+.obs-topic {
+  font-size: 14px;
+  color: #e8e2d6;
+  background: rgba(16, 14, 12, 0.78);
+  border-radius: 2px;
+  padding: 7px 12px;
+  align-self: flex-start;
+  max-width: 90%;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  transition: opacity 0.6s ease;
+}
+.obs-topic.stale { opacity: 0.35; }
+.obs-topic-label { font-weight: 700; font-size: 11px; color: var(--cue); margin-bottom: 2px; }
+
 .obs-waiting {
   font-family: var(--mono);
   font-size: 12px;
@@ -998,6 +1014,9 @@ body.obs.transparent { background: transparent; }
 .obs-connection[data-state="connected"] { color: var(--ok); }
 .obs-connection[data-state="stale"], .obs-connection[data-state="disconnected"] { color: var(--cue); }
 .obs-connection[data-state="error"], .obs-connection[data-state="incompatible"] { color: var(--onair); }
+
+.settings-warning { color: var(--cue); font-size: 13px; margin: 8px 0 0; }
+.stream-topic-current { font-size: 15px; font-weight: 700; margin: 6px 0 2px; min-height: 1.2em; }
 
 /* ---- 設定エディタ ---- */
 /* 閉じている dialog はブラウザ標準で display:none だが、下の .settings-modal で

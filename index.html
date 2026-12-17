@@ -186,6 +186,20 @@
         <div id="topic-status" class="muted"></div>
         <div id="topic-failures" class="reader-failures" aria-live="polite"></div>
       </section>
+      <section class="panel">
+        <h2>只今のトピック <span class="mod-en" aria-hidden="true">Stream Topic</span></h2>
+        <label class="switch reader-toggle" title="設定の streamTopic.enabled はそのままに、要約の自動生成だけを一時停止し、overlay表示も即時非表示にします。ON/OFFは次回起動時も保持されます">
+          <input type="checkbox" id="chk-stream-topic-enabled" checked>
+          <span class="track"></span>
+          自動生成
+        </label>
+        <div class="btn-row">
+          <button id="btn-stream-topic-refresh" type="button">今すぐ更新</button>
+          <span id="stream-topic-busy" class="reader-busy" role="status" hidden><span class="dot" aria-hidden="true"></span>要約を生成中…</span>
+        </div>
+        <div id="stream-topic-current" class="stream-topic-current" aria-live="polite"></div>
+        <div id="stream-topic-status" class="muted"></div>
+      </section>
       <!-- issue #282: 英語CC。Electron版でのみ表示する (Browser版にIPC面が無い) ため、
            既定でhiddenにしておき src/ui/caption-panel.js が capability を見て解除する。 -->
       <section class="panel panel-captions" id="caption-panel" hidden>

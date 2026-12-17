@@ -20,6 +20,8 @@ export function bindConsoleUI(elements, actions, { setIntervalImpl = setInterval
   optionalOn("micBargeIn", "change", (event) => actions.setMicBargeIn(event.target.checked));
   optionalOn("newsEnabled", "change", (event) => actions.setNewsEnabled(event.target.checked));
   optionalOn("topicsEnabled", "change", (event) => actions.setTopicsEnabled(event.target.checked));
+  optionalOn("streamTopicEnabled", "change", (event) => actions.setStreamTopicEnabled(event.target.checked));
+  optionalOn("streamTopicRefresh", "click", () => actions.refreshStreamTopic?.());
   on("commentForm", "submit", (event) => {
     event.preventDefault();
     const text = elements.get("commentText");
