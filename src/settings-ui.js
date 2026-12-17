@@ -1657,6 +1657,7 @@ export class SettingsUI {
       const o = h.byOutcome ?? {};
       lines.push(`${label}: ${h.count ?? 0}件 (配信済み ${o.delivered ?? 0} / spam ${o.spam ?? 0} / 失敗 ${o.failed_permanent ?? 0})`);
       if ((h.count ?? 0) > 0) lines.push(`  最古: ${fmt(h.oldest)} / 最新: ${fmt(h.newest)}`);
+      if (h.lastSavedAt) lines.push(`  最終保存: ${new Date(h.lastSavedAt).toLocaleString()}`);
     }
     lines.push("保持上限: 500件・30日 (超過分は古いものから自動削除)");
     desc.textContent = lines.join("\n");

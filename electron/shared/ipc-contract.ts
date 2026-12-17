@@ -173,7 +173,7 @@ export type DociaiApi = {
     testCaption(text: string): Promise<Result<{ sent: boolean; reason?: string }>>;
   };
   newsHistory: {
-    load(input?: { kind?: "news" | "topics" }): Promise<Result<{ records: unknown[] }>>;
+    load(input?: { kind?: "news" | "topics" }): Promise<Result<{ records: unknown[]; recovered?: boolean; updatedAt?: string | null }>>;
     save(input: { kind?: "news" | "topics"; records: unknown[] }): Promise<Result<{ saved: true; count: number }>>;
   };
   streamEvents: {
