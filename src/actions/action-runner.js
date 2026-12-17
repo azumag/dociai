@@ -54,6 +54,7 @@ export class ActionRunner {
     getConnector = () => null,
     speechQueue = null,
     obs = null,
+    overlayDispatcher = null,
     dispatch = () => {},
     onExecuted = () => {},
     trace = null,
@@ -77,6 +78,7 @@ export class ActionRunner {
     this.getConnector = getConnector;
     this.speechQueue = speechQueue;
     this.obs = obs;
+    this.overlayDispatcher = overlayDispatcher;
     this.dispatch = dispatch;
     this.onExecuted = onExecuted;
     this.trace = trace;
@@ -119,11 +121,12 @@ export class ActionRunner {
     // have moved on (config reload / reconnect) while this plan sat queued.
     if (!this.runtime.isCurrent(plan.generation)) return this.#skip(plan, { reason: "stale-generation", context, display });
 
-    // The persisted/planned contract lands before the renderer runtime. Until that runtime is
-    // composed, overlay cues are an explicit no-side-effect skip. Unknown future kinds are also
-    // denied here instead of falling through to the AI path.
-    if (plan.kind === "overlay-cue") return this.#skip(plan, { reason: OVERLAY_SKIP_REASON.OVERLAY_UNAVAILABLE, context, display });
-    if (plan.kind !== "ai-response" && plan.kind !== "template-speech") return this.#skip(plan, { reason: "unsupported-action-kind", context, display });
+    // Without a dispatcher the overlay runtime is absent (Browser mode without assets, or a
+    // bare runner in tests/simulation), so overlay cues stay the explicit no-side-effect skip
+    // they were before the runtime landed. Unknown future kinds are also denied here instead of
+    // falling through to the AI path.
+    if (plan.kind === "overlay-cue" && !this.overlayDispatcher) return this.#skip(plan, { reason: OVERLAY_SKIP_REASON.OVERLAY_UNAVAILABLE, context, display });
+    if (plan.kind !== "ai-response" && plan.kind !== "template-speech" && !(plan.kind === "overlay-cue" && this.overlayDispatcher)) return this.#skip(plan, { reason: "unsupported-action-kind", context, display });
 
     // 3) FRESH #92 GlobalActionBudget re-check (real module, re-consulted here — never trusted from
     // match time alone).
@@ -161,6 +164,7 @@ export class ActionRunner {
       switch (plan.kind) {
         case "template-speech": return await this.#runTemplateSpeech(plan, { event, context, display, speak, notifyObs });
         case "ai-response": return await this.#runAiResponse(plan, { event, context, display, speak, notifyObs, mockAi });
+        case "overlay-cue": return await this.#runOverlayCue(plan, { context, display });
         default: return this.#skip(plan, { reason: "unsupported-action-kind", context, display });
       }
     } catch (error) {
@@ -225,6 +229,39 @@ export class ActionRunner {
 
     this.dispatch({ type: "action-error", plan, persona, error: outcome.error, context, triggerId: plan.triggerId });
     return this.#fallback(plan, { event, context, display, persona, speak, notifyObs, reason: "ai-error", error: outcome.error });
+  }
+
+  /** Issue #200: overlay cues never touch the AI connector, the SpeechQueue, template rendering,
+   * or the legacy `notifyObs` text path — the dispatcher owns resolution/queueing/transport and
+   * this method only maps its result onto the common action result shape. The dispatch feed gets
+   * the same lifecycle event types other actions use so the console needs no kind-specific
+   * rendering. */
+  async #runOverlayCue(plan, { context, display }) {
+    this.dispatch({ type: "action-started", plan, persona: null, context, triggerId: plan.triggerId });
+    let outcome;
+    try {
+      outcome = await this.overlayDispatcher.enqueue(plan);
+    } catch (error) {
+      return this.#dependencyError(plan, { error, context, display });
+    }
+    const extra = { cueInstanceId: outcome.cueInstanceId ?? null, channel: outcome.channel ?? null, queueDepth: outcome.queueDepth ?? null };
+    if (outcome.status === "skipped") {
+      this.#safeDispatch({ type: "action-skipped", plan, reason: outcome.reason, context, triggerId: plan.triggerId, contentLabel: display?.label ?? null });
+      const result = this.#result(plan, { status: "skipped", reason: outcome.reason, context, extra });
+      this.#trace(result);
+      return result;
+    }
+    if (outcome.status === "error") {
+      const normalized = new Error(outcome.error?.message ?? outcome.reason ?? "overlay-cue error");
+      this.#safeDispatch({ type: "action-error", plan, error: normalized, context, triggerId: plan.triggerId, contentLabel: display?.label ?? null });
+      const result = this.#result(plan, { status: "error", reason: outcome.reason, context, error: normalized, extra });
+      this.#trace(result);
+      return result;
+    }
+    this.dispatch({ type: "action-final", plan, persona: null, text: null, context, triggerId: plan.triggerId, contentLabel: plan.event?.kind ?? null, contentTitle: display?.summary ?? null });
+    const result = this.#result(plan, { status: outcome.status, reason: outcome.reason ?? null, context, extra });
+    this.#trace(result);
+    return result;
   }
 
   async #runTemplateSpeech(plan, { event, context, display, speak, notifyObs }) {
@@ -292,8 +329,9 @@ export class ActionRunner {
     this.onExecuted({ plan, text, context, source });
   }
 
-  #result(plan, { status, reason = null, text = null, context, personaId = null, fallbackReason = null, error = null }) {
+  #result(plan, { status, reason = null, text = null, context, personaId = null, fallbackReason = null, error = null, extra = null }) {
     return Object.freeze({
+      ...(extra ?? {}),
       planId: plan.id,
       eventId: plan.eventId,
       triggerId: plan.triggerId,
