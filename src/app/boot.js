@@ -120,6 +120,17 @@ async function applyLoadedConfig({ config, warnings = [], source, migration = nu
     const closeResult = await settingsUI.close("config-reload");
     if (closeResult === "continued") { logEvent("未保存の設定編集があるため再読込を保留しました", "warn"); return { ok: false, stage: "settings-open" }; }
   }
+  // issue #246: 正規化済みconfigに差分がない場合はruntimeを再構築しない。
+  // 設定画面を変更なしで閉じた場合や同じ内容を保存/再読込した場合に、ニュースrunが
+  // 先頭からやり直されるのを防ぐ。比較はcanonical形 (key sort済み・secret key除外) で行う。
+  // 起動直後 (state.config未設定) やruntime停止中は必ず適用する — 停止中のruntimeを
+  // 「差分なし」で放置しないため。
+  if (shouldSkipConfigApply({ currentConfig: state.config, nextConfig: config, runtimeRunning: appRuntime.snapshot().running })) {
+    for (const w of warnings) logEvent(`設定の警告: ${w}`, "warn");
+    logEvent(`設定に差分がないためruntime再構築をスキップしました (${source})`);
+    renderAll();
+    return { ok: true, stage: "noop", generation: appRuntime.currentGeneration(), error: null, cancelledRequests: 0, teardownReport: null };
+  }
   const result = await appRuntime.applyConfig(config, { reason: `config reload: ${source}` });
   if (result.teardownReport) {
     state.thinking.clear();
