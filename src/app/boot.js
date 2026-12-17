@@ -938,8 +938,8 @@ const settingsUI = new SettingsUI({
   // issue #245: 設定UI「ニュース」タブから重複排除履歴の件数確認・クリアができるようにする。
   newsHistorySummary: () => ({
     persisted: useElectronNewsHistory,
-    news: summarizeHistory(newsHistoryStore),
-    topics: summarizeHistory(topicHistoryStore),
+    news: { ...summarizeHistory(newsHistoryStore), lastSavedAt: newsHistoryPersistence?.lastSavedAt?.() ?? null },
+    topics: { ...summarizeHistory(topicHistoryStore), lastSavedAt: topicHistoryPersistence?.lastSavedAt?.() ?? null },
   }),
   onClearNewsHistory: (kind) => {
     if (kind === "topics") topicHistoryStore.clear();
@@ -1108,8 +1108,11 @@ function boot() {
   // localStorage版はconstruction時に同期復元済みでpreloadSnapshotを持たないので即resolve。
   Promise.all([newsHistoryPersistence?.preloadSnapshot?.() ?? null, topicHistoryPersistence?.preloadSnapshot?.() ?? null])
     .then(([newsSnapshot, topicsSnapshot]) => {
-      if (Array.isArray(newsSnapshot) && typeof newsHistoryStore.restoreSnapshot === "function") newsHistoryStore.restoreSnapshot(newsSnapshot);
-      if (Array.isArray(topicsSnapshot) && typeof topicHistoryStore.restoreSnapshot === "function") topicHistoryStore.restoreSnapshot(topicsSnapshot);
+      if (newsSnapshot && Array.isArray(newsSnapshot.records) && typeof newsHistoryStore.restoreSnapshot === "function") newsHistoryStore.restoreSnapshot(newsSnapshot.records);
+      if (topicsSnapshot && Array.isArray(topicsSnapshot.records) && typeof topicHistoryStore.restoreSnapshot === "function") topicHistoryStore.restoreSnapshot(topicsSnapshot.records);
+      // issue #245: 破損fileを退避して空履歴で継続した場合はUIへ警告を出す。
+      if (newsSnapshot?.recovered) logEvent("ニュース履歴ファイルが破損していたため退避し、空の履歴で継続します", "warn");
+      if (topicsSnapshot?.recovered) logEvent("お題履歴ファイルが破損していたため退避し、空の履歴で継続します", "warn");
     })
     .catch(() => {})
     .then(() => loadCurrentConfig())

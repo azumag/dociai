@@ -333,7 +333,7 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
   register(CHANNELS.NEWS_HISTORY_LOAD, async (event, input) => {
     const payload = input === undefined || input === null ? {} : expectRecord(input, "news history load");
     const loaded = await newsHistoryRepoFor(payload.kind).load();
-    return { records: loaded.records, recovered: loaded.recovered };
+    return { records: loaded.records, recovered: loaded.recovered, updatedAt: loaded.updatedAt };
   }, options, ["console"]);
   register(CHANNELS.NEWS_HISTORY_SAVE, async (event, input) => {
     const payload = expectRecord(input, "news history save");

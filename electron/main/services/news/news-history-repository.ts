@@ -79,12 +79,12 @@ export class NewsHistoryRepository {
     try { return await task(); } finally { release(); }
   }
 
-  async load(): Promise<{ records: NewsHistoryRecord[]; recovered: boolean }> {
+  async load(): Promise<{ records: NewsHistoryRecord[]; recovered: boolean; updatedAt: string | null }> {
     let serialized: string;
     try {
       serialized = await fs.readFile(this.file, "utf8");
     } catch {
-      return { records: [], recovered: false }; // 未作成/読み取り不能は空履歴
+      return { records: [], recovered: false, updatedAt: null }; // 未作成/読み取り不能は空履歴
     }
     try {
       const parsed = JSON.parse(serialized) as Partial<NewsHistoryFile> | unknown;
@@ -92,7 +92,8 @@ export class NewsHistoryRepository {
       // version未対応・records不正でも投げず、読める要素だけ救う。
       const container = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
       const rawRecords = container && Array.isArray(container.records) ? container.records : [];
-      return { records: normalizeRecords(rawRecords), recovered: false };
+      const updatedAt = container && typeof container.updatedAt === "string" ? container.updatedAt : null;
+      return { records: normalizeRecords(rawRecords), recovered: false, updatedAt };
     } catch {
       // JSON破損: 日時つきbackupへ退避して空履歴で継続する (issue #245「破損・読込失敗時」)。
       try {
@@ -101,7 +102,7 @@ export class NewsHistoryRepository {
       } catch {
         // 退避自体に失敗しても起動を妨げない
       }
-      return { records: [], recovered: true };
+      return { records: [], recovered: true, updatedAt: null };
     }
   }
 
