@@ -299,3 +299,51 @@ test("NewsScheduleRunner.tick() honors cooldownMinutes and maxRunsPerHour across
   runner.tick();
   assert.equal(coordinator.runs.length, 1, "cooldown/hourly limit must suppress an immediately-following slot");
 });
+
+test("NewsScheduleRunner: shared state survives runner rebuild — a fired slot does not refire in the next runtime generation (issue #246)", () => {
+  // 再現: runtime再構築でrunner instanceが作り直されても、注入されたshared stateの
+  // firedSlotKeysが残るため、tolerance window内の同じslotは再発火しない。
+  const sharedState = { firedAt: new Map(), runTimestamps: [], lastFiredAt: null };
+  const slots = [{ id: "morning", minute: 9 * 60 }];
+  const now = new Date(2026, 0, 5, 9, 2).getTime(); // 09:02 — slot 09:00 の tolerance window内
+  const config = { news: { schedule: { enabled: true, slots } } };
+  const coordinator1 = fakeAutomationCoordinator();
+  const runner1 = new NewsScheduleRunner({
+    getConfig: () => config,
+    automationCoordinator: coordinator1,
+    getReader: () => ({ enabled: true }),
+    clock: () => now,
+    state: sharedState,
+  });
+  runner1.tick();
+  assert.equal(coordinator1.runs.length, 1); // 最初のgenerationでは発火する
+
+  // runtime再構築相当: 新しいrunner instanceに同じshared stateを注入
+  const coordinator2 = fakeAutomationCoordinator();
+  const runner2 = new NewsScheduleRunner({
+    getConfig: () => config,
+    automationCoordinator: coordinator2,
+    getReader: () => ({ enabled: true }),
+    clock: () => now,
+    state: sharedState,
+  });
+  runner2.tick();
+  assert.equal(coordinator2.runs.length, 0); // 再発火しない
+});
+
+test("NewsScheduleRunner: 共有stateを指定しない場合は従来どおりinstance-local (test後方互換)", () => {
+  const slots = [{ id: "morning", minute: 9 * 60 }];
+  const now = new Date(2026, 0, 5, 9, 2).getTime();
+  const config = { news: { schedule: { enabled: true, slots } } };
+  const coordinator = fakeAutomationCoordinator();
+  const runner = new NewsScheduleRunner({
+    getConfig: () => config,
+    automationCoordinator: coordinator,
+    getReader: () => ({ enabled: true }),
+    clock: () => now,
+  });
+  runner.tick();
+  assert.equal(coordinator.runs.length, 1);
+  runner.tick(); // 同じinstanceなので二重発火しない
+  assert.equal(coordinator.runs.length, 1);
+});
