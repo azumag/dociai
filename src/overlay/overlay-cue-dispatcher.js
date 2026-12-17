@@ -42,10 +42,17 @@ export function createObsOverlayTransport({ broadcast }) {
   };
   return Object.freeze({
     publishCue(cue) {
-      // The resolved cue is frozen and plain-data only (identifiers, dimensions, timing, opaque
-      // asset handle); it is spread into a fresh object so the obs payload freeze in the bridge
-      // never shares identity with the scheduler's own record.
+      // issue #201 transport shape: identity/timing fields are duplicated at the payload top
+      // level (cheap denormalization so receivers can gate on expiry/identity without unpacking
+      // the cue), and `cue` carries the full resolved cue. The frozen resolved cue is plain-data
+      // only; it is spread into fresh objects so the obs payload freeze never shares identity
+      // with the scheduler's own record.
       const payload = {
+        cueInstanceId: cue.cueInstanceId,
+        planId: cue.planId,
+        eventId: cue.eventId,
+        issuedAt: cue.issuedAt,
+        expiresAt: cue.expiresAt,
         cue: {
           schemaVersion: cue.schemaVersion,
           cueInstanceId: cue.cueInstanceId,
