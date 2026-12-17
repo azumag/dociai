@@ -15,5 +15,9 @@ export function normalizeSpeechPolicy(policy = {}) {
     overflow,
     expireWhileHeld: policy.expireWhileHeld !== false,
     aggregate: typeof policy.aggregate === "function" ? policy.aggregate : null,
+    // issue #253: true のとき待機時間・キュー上限による自動破棄を行わない。
+    // deadlineAt (呼び出し元が明示した期限) による deadline-expired と、内容を
+    // 既存項目へ引き継ぐ aggregated は対象外 (どちらも読み上げ内容が失われないため)。
+    disableAutomaticDrop: policy.disableAutomaticDrop === true,
   };
 }

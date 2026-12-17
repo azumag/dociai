@@ -23,7 +23,9 @@ export class SpeechScheduler {
     if (item.deadlineAt != null && item.deadlineAt <= now) return this.#drop(item, "deadline-expired");
     // preserve項目 (issue #277: コメント読み上げ / #285: AI応答) は、待機時間・キュー上限
     // による自動破棄の対象外。期限切れで失われないよう、上限チェックもスキップして常に受け入れる。
-    if (!item.preserve) {
+    // issue #253: disableAutomaticDrop が有効なら全項目を同じ扱いにする (上限チェックを
+    // スキップすれば source/global-overflow 系と priority-protected 系の破棄は発生しない)。
+    if (!item.preserve && !this.policy.disableAutomaticDrop) {
       const sourceItems = () => this.pending.filter((entry) => entry.source === item.source);
       if (sourceItems().length >= this.policy.maxPendingPerSource && !this.#makeRoom(item, sourceItems(), "source-overflow")) return item;
       if (this.pending.length >= this.policy.maxPending && !this.#makeRoom(item, this.pending, "global-overflow")) return item;
@@ -119,7 +121,8 @@ export class SpeechScheduler {
       const candidate = item;
       const sourceCount = this.pending.filter((entry) => entry.source === candidate.source).length;
       // preserve項目 (issue #277: コメント読み上げ / #285: AI応答) はランタイム復元時の上限超過でも破棄しない。
-      if (!candidate.preserve && (sourceCount >= this.policy.maxPendingPerSource || this.pending.length >= this.policy.maxPending)) {
+      // issue #253: disableAutomaticDrop でも runtime-restore-overflow は破棄しない。
+      if (!candidate.preserve && !this.policy.disableAutomaticDrop && (sourceCount >= this.policy.maxPendingPerSource || this.pending.length >= this.policy.maxPending)) {
         this.#drop(candidate, "runtime-restore-overflow");
       } else {
         this.pending.push(candidate);
@@ -137,9 +140,13 @@ export class SpeechScheduler {
     for (const item of [...this.pending]) {
       // preserve項目 (issue #277: コメント読み上げ / #285: AI応答) は待機時間経過で破棄しない。
       if (item.preserve) continue;
-      if ((item.deadlineAt != null && item.deadlineAt <= now) || now - item.createdAt > this.policy.maxAgeMs) {
+      const deadlineExpired = item.deadlineAt != null && item.deadlineAt <= now;
+      // issue #253: disableAutomaticDrop では max-age による破棄を行わない。
+      // deadlineAt は呼び出し元が明示した意味のある期限なので、従来どおり破棄する。
+      const agedOut = !this.policy.disableAutomaticDrop && now - item.createdAt > this.policy.maxAgeMs;
+      if (deadlineExpired || agedOut) {
         this.pending.splice(this.pending.indexOf(item), 1);
-        this.#drop(item, item.deadlineAt != null && item.deadlineAt <= now ? "deadline-expired" : "max-age");
+        this.#drop(item, deadlineExpired ? "deadline-expired" : "max-age");
         count++;
       }
     }

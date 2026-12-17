@@ -390,6 +390,7 @@ export function validateConfig(cfg) {
       errors.push(`speechQueue.overflow "${q.overflow}" は未対応です`);
     }
     if (q.strictOrdering != null && typeof q.strictOrdering !== "boolean") errors.push("speechQueue.strictOrdering はbooleanで指定してください");
+    if (q.disableAutomaticDrop != null && typeof q.disableAutomaticDrop !== "boolean") errors.push("speechQueue.disableAutomaticDrop はbooleanで指定してください");
   }
 
   // micMonitor (issue #32)
@@ -527,6 +528,7 @@ export function applyDefaults(cfg) {
       overflow: "drop-oldest",
       expireWhileHeld: true,
       strictOrdering: false,
+      disableAutomaticDrop: false,
       ...(cfg.speechQueue ?? {}),
     },
     micMonitor: {

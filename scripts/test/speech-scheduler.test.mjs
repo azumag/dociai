@@ -235,3 +235,46 @@ test("bypassMicHold resumeNext is still schedulable after release (issue #286 ME
   const taken = scheduler.take();
   assert.equal(taken.text, "resumed", "保留解除後はbypass付きresumeNextが取れる");
 });
+
+// issue #253: 読み上げ項目を自動で破棄しない設定オプション
+test("disableAutomaticDrop keeps items beyond max-age but still drops deadline-expired", () => {
+  let now = 1_000;
+  const scheduler = new SpeechScheduler({ maxAgeMs: 1_000, disableAutomaticDrop: true }, { now: () => now });
+  const plain = scheduler.enqueue({ text: "plain" });
+  const withDeadline = scheduler.enqueue({ text: "deadline", deadlineAt: 2_000 });
+  now = 5_000; // maxAgeMs (1s) は大幅超過、deadline (2s) も超過
+  scheduler.expire();
+  assert.equal(plain.state, "waiting"); // max-age では破棄されない
+  assert.equal(withDeadline.state, "dropped");
+  assert.equal(withDeadline.dropReason, "deadline-expired"); // 明示期限は従来どおり破棄
+});
+
+test("disableAutomaticDrop accepts items beyond source/global pending limits", () => {
+  const scheduler = new SpeechScheduler({ maxPending: 1, maxPendingPerSource: 1, overflow: "drop-new", disableAutomaticDrop: true });
+  const first = scheduler.enqueue({ text: "first", source: "chat" });
+  const second = scheduler.enqueue({ text: "second", source: "chat" });
+  const third = scheduler.enqueue({ text: "third", source: "event" });
+  assert.equal(first.state, "waiting");
+  assert.equal(second.state, "waiting"); // drop-new でも破棄されない
+  assert.equal(third.state, "waiting");
+  assert.equal(scheduler.pending.length, 3);
+});
+
+test("disableAutomaticDrop keeps overflow items on runtime restore", () => {
+  const scheduler = new SpeechScheduler({ maxPending: 1, maxPendingPerSource: 1, disableAutomaticDrop: true });
+  const a = scheduler.enqueue({ text: "a", source: "chat" });
+  // 復元入力1件 + 既存1件で上限(1)を超えるが、破棄されない
+  scheduler.restorePending([{ text: "restored", source: "chat" }]);
+  assert.equal(a.state, "waiting");
+  assert.equal(scheduler.pending.length, 2);
+});
+
+test("disableAutomaticDrop defaults to false (current behavior unchanged)", () => {
+  let now = 1_000;
+  const scheduler = new SpeechScheduler({ maxAgeMs: 1_000 }, { now: () => now });
+  const item = scheduler.enqueue({ text: "plain" });
+  now = 5_000;
+  scheduler.expire();
+  assert.equal(item.state, "dropped");
+  assert.equal(item.dropReason, "max-age");
+});

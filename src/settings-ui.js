@@ -309,6 +309,7 @@ export class SettingsUI {
       ["voicevox", "VOICEVOX", "音声合成エンジン"],
       ["bouyomi", "棒読みちゃん", "HTTP 読み上げ連携"],
       ["micMonitor", "マイク監視", "発話で読み上げを保留"],
+      ["speechQueue", "読み上げキュー", "待機上限・自動破棄"],
       ["commentReader", "コメント読み上げ", "全コメントを音声で読み上げ"],
       ["news", "ニュース", "RSS / 要約"],
       ["topics", "話題", "Todoist / 配信ネタ"],
@@ -435,6 +436,7 @@ export class SettingsUI {
     else if (tab === "voicevox") this.#renderVoicevox();
     else if (tab === "bouyomi") this.#renderBouyomi();
     else if (tab === "micMonitor") this.#renderMicMonitor();
+    else if (tab === "speechQueue") this.#renderSpeechQueue();
     else if (tab === "commentReader") this.#renderCommentReader();
     else if (tab === "news") this.#renderNews();
     else if (tab === "topics") this.#renderTopics();
@@ -1157,6 +1159,21 @@ export class SettingsUI {
     const note = document.createElement("p");
     note.className = "muted settings-note";
     note.textContent = "配信者の発話を検知すると次のAI音声の開始を保留し、無音に戻ると再開します (再生中の読み上げは止めずに最後まで続きます)。スピーカー環境ではAI自身の声を誤検知することがあるため、ヘッドホンや仮想オーディオデバイスでの分離を推奨します (docs/obs-mode.md 参照)。deviceが「既定のデバイス」以外に一覧されない場合は、一度「監視開始」でマイク権限を許可してから設定を開き直してください。";
+    this._body.append(note);
+  }
+
+  // ---- speechQueue (issue #253) ----
+  #renderSpeechQueue() {
+    const q = this.draft.speechQueue ?? {};
+    const title = document.createElement("div");
+    title.className = "card-title";
+    title.textContent = "読み上げキュー";
+    const { card, body: cardBody } = this.#card([title]);
+    cardBody.append(this.#pathCheckbox("読み上げ項目を自動で破棄しない", "speechQueue.disableAutomaticDrop", { value: q.disableAutomaticDrop === true }));
+    this._body.append(card);
+    const note = document.createElement("p");
+    note.className = "muted settings-note";
+    note.textContent = "有効にすると、待機時間やキュー件数の上限による自動破棄を行いません。キューが増え続ける可能性があります。明示的な読み上げ期限 (deadline) を過ぎた項目は対象外で、従来どおり破棄されます。無効 (既定) のままなら、待機が長引いた項目や上限を超えた項目は自動的に「破棄」になります。";
     this._body.append(note);
   }
 
