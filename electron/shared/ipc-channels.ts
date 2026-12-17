@@ -76,6 +76,8 @@ export const CHANNELS = Object.freeze({
   CAPTIONS_START: "captions:start",
   CAPTIONS_STOP: "captions:stop",
   CAPTIONS_TEST: "captions:test",
+  NEWS_HISTORY_LOAD: "news-history:load",
+  NEWS_HISTORY_SAVE: "news-history:save",
   STREAM_EVENTS_LIST: "stream-events:list",
   STREAM_EVENTS_CLEAR: "stream-events:clear",
   OVERLAY_ASSETS_LIST: "overlay-assets:list",

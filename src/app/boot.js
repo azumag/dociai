@@ -22,6 +22,7 @@ import { deriveSimulationStatus } from "../twitch-ui/history/history-store.js";
 import { AppRuntime } from "./app-runtime.js";
 import { createDociaiRuntimeFactory, selectPlatformAdapter, personaColorFor } from "./runtime-factory.js";
 import { createAppActions } from "./app-actions.js";
+import { hasElectronNewsHistoryService } from "../platform/electron-services.js";
 import { hasElectronUpdateService, checkForUpdateThroughElectron, downloadUpdateThroughElectron, quitAndInstallUpdateThroughElectron, subscribeUpdateStatusThroughElectron, hasElectronConfigService, getConfigThroughElectron, saveConfigThroughElectron, setSecretThroughElectron, secretStatusThroughElectron, hasElectronTranslationService, translationModelStatusThroughElectron, subscribeTranslationModelProgressThroughElectron, warmUpTranslationThroughElectron } from "../platform/electron-services.js";
 import { hasElectronCaptionService, captionStatusThroughElectron, openCaptionWorkerThroughElectron, startCaptionsThroughElectron, stopCaptionsThroughElectron, testCaptionThroughElectron, subscribeCaptionStatusThroughElectron } from "../platform/electron-services.js";
 import { CaptionPanel } from "../ui/caption-panel.js";
@@ -29,6 +30,8 @@ import { createElectronTranslationAdapter } from "../comment-translation-adapter
 import { splitConnectorSecrets } from "../config/config-secrets-split.js";
 import { personaTriggerIdsForDisplay } from "../ui/persona-trigger-display.js";
 import { loadReaderToggles, saveReaderToggles } from "../ui/reader-toggle-preferences.js";
+import { PersistentNewsHistoryStore } from "../news/selection/persistent-news-history-store.js";
+import { createElectronNewsHistoryPersistence } from "../news/selection/electron-news-history-persistence.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -37,11 +40,18 @@ const commentStore = new CommentStore({ limit: 80 });
 // issue #189: constructed once (like commentStore above) so news dedupe/spam/diversity history
 // survives config reload — buildDociaiRuntime() rebuilds the whole component graph per
 // generation, but this must not reset "already delivered" memory each time.
-const newsHistoryStore = new MemoryNewsHistoryStore();
+// issue #245: 起動をまたいだ重複排除履歴の永続化。Electronではmainの `<userData>/news-history.json`
+// repository へ保存する。Browser版はissue仕様どおり memory adapter を維持する
+// (localStorageへの自動保存は容量・個人情報・複数タブ競合の設計が別途必要なため対象外)。
+// Electronのsnapshotは非同期IPCのためここではまだ空 — boot()内でpreloadしてからrestoreする。
+const useElectronNewsHistory = hasElectronNewsHistoryService();
+const newsHistoryPersistence = useElectronNewsHistory ? createElectronNewsHistoryPersistence({ kind: "news" }) : null;
+const newsHistoryStore = newsHistoryPersistence ? new PersistentNewsHistoryStore({ persistence: newsHistoryPersistence }) : new MemoryNewsHistoryStore();
 // issue #278: topics (Todoist等のお題) のタイトル単位重複排除履歴。newsとは別インスタンスに
 // し、ニュースのsource diversity集計やタイトル履歴と混ざらないようにする。newsHistoryStore
 // と同じくconfig reloadをまたいで生存させるためmodule scopeで1回だけ生成する。
-const topicHistoryStore = new MemoryNewsHistoryStore();
+const topicHistoryPersistence = useElectronNewsHistory ? createElectronNewsHistoryPersistence({ kind: "topics" }) : null;
+const topicHistoryStore = topicHistoryPersistence ? new PersistentNewsHistoryStore({ persistence: topicHistoryPersistence }) : new MemoryNewsHistoryStore();
 const manualSource = new ManualCommentSource();
 const runtimeController = new BrowserRuntimeController();
 
@@ -903,6 +913,20 @@ function setupCaptionPanel() {
   return captionPanel.connect();
 }
 
+// issue #245: 設定UI表示用の履歴サマリ。件数・outcome別・最古/最新の日時を返す。
+function summarizeHistory(store) {
+  const list = store.list();
+  const byOutcome = { delivered: 0, spam: 0, failed_permanent: 0 };
+  let oldest = null;
+  let newest = null;
+  for (const r of list) {
+    if (r.outcome in byOutcome) byOutcome[r.outcome] += 1;
+    if (oldest == null || r.selectedAt < oldest) oldest = r.selectedAt;
+    if (newest == null || r.selectedAt > newest) newest = r.selectedAt;
+  }
+  return { count: list.length, byOutcome, oldest, newest };
+}
+
 const settingsUI = new SettingsUI({
   getCurrent: () => state.config,
   onApply: (cfg) => applyEditedConfig(cfg),
@@ -911,6 +935,17 @@ const settingsUI = new SettingsUI({
   // (src/settings-ui.js のコンストラクタのコメント参照)。Browser版ではIPC面が無いので未接続のまま。
   onSetSecret: hasElectronConfigService() ? (key, value) => setSecretThroughElectron(key, value) : null,
   onSecretStatus: hasElectronConfigService() ? (keys) => secretStatusThroughElectron(keys) : null,
+  // issue #245: 設定UI「ニュース」タブから重複排除履歴の件数確認・クリアができるようにする。
+  newsHistorySummary: () => ({
+    persisted: useElectronNewsHistory,
+    news: summarizeHistory(newsHistoryStore),
+    topics: summarizeHistory(topicHistoryStore),
+  }),
+  onClearNewsHistory: (kind) => {
+    if (kind === "topics") topicHistoryStore.clear();
+    else newsHistoryStore.clear();
+    logEvent(`${kind === "topics" ? "お題" : "ニュース"}の重複排除履歴をクリアしました`);
+  },
 });
 
 // ---- Runtime ----
@@ -1068,7 +1103,16 @@ function boot() {
   setupTranslationModelHealth();
   const disconnectCaptionPanel = setupCaptionPanel();
   logEvent("dociai 操作卓を起動しました。設定を読み込んでください");
-  loadCurrentConfig()
+  // issue #245: 永続化された履歴snapshotを読み上げpipeline開始前に復元する。
+  // pipelineはconfig読込後にしか動かないので、loadCurrentConfigより先にchainする。
+  // localStorage版はconstruction時に同期復元済みでpreloadSnapshotを持たないので即resolve。
+  Promise.all([newsHistoryPersistence?.preloadSnapshot?.() ?? null, topicHistoryPersistence?.preloadSnapshot?.() ?? null])
+    .then(([newsSnapshot, topicsSnapshot]) => {
+      if (Array.isArray(newsSnapshot) && typeof newsHistoryStore.restoreSnapshot === "function") newsHistoryStore.restoreSnapshot(newsSnapshot);
+      if (Array.isArray(topicsSnapshot) && typeof topicHistoryStore.restoreSnapshot === "function") topicHistoryStore.restoreSnapshot(topicsSnapshot);
+    })
+    .catch(() => {})
+    .then(() => loadCurrentConfig())
     .then(applyLoadedConfig)
     .catch((e) => logEvent(`自動読込は見送り: ${scrub(e.message)}`, "warn"));
   addEventListener("pagehide", () => {

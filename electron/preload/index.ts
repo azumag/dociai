@@ -160,6 +160,10 @@ const api: DociaiApi = {
     stop: () => invoke(CHANNELS.CAPTIONS_STOP),
     testCaption: (text) => invoke(CHANNELS.CAPTIONS_TEST, { text }),
   },
+  newsHistory: {
+    load: (input) => invoke(CHANNELS.NEWS_HISTORY_LOAD, input),
+    save: (input) => invoke(CHANNELS.NEWS_HISTORY_SAVE, input),
+  },
   streamEvents: {
     list: (input) => invoke(CHANNELS.STREAM_EVENTS_LIST, input),
     clear: () => invoke(CHANNELS.STREAM_EVENTS_CLEAR),
