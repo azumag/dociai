@@ -4,6 +4,7 @@
 import { loadFromServer, loadFromFile, saveToServer, validateConfig } from "../config-loader.js";
 import { CommentStore } from "../comment-store.js";
 import { MemoryNewsHistoryStore } from "../news/selection/memory-news-history-store.js";
+import { shouldSkipConfigApply } from "./config-apply-decision.js";
 import { ManualCommentSource } from "../comment-sources.js";
 import { scrubSecrets, checkSecretStorage } from "../security.js";
 import { SettingsUI } from "../settings-ui.js";
@@ -119,6 +120,17 @@ async function applyLoadedConfig({ config, warnings = [], source, migration = nu
   if (guardSettingsEditor && state.config && settingsUI.root?.open) {
     const closeResult = await settingsUI.close("config-reload");
     if (closeResult === "continued") { logEvent("未保存の設定編集があるため再読込を保留しました", "warn"); return { ok: false, stage: "settings-open" }; }
+  }
+  // issue #246: 正規化済みconfigに差分がない場合はruntimeを再構築しない。
+  // 設定画面を変更なしで閉じた場合や同じ内容を保存/再読込した場合に、ニュースrunが
+  // 先頭からやり直されるのを防ぐ。比較はcanonical形 (key sort済み・secret key除外) で行う。
+  // 起動直後 (state.config未設定) やruntime停止中は必ず適用する — 停止中のruntimeを
+  // 「差分なし」で放置しないため。
+  if (shouldSkipConfigApply({ currentConfig: state.config, nextConfig: config, runtimeRunning: appRuntime.snapshot().running })) {
+    for (const w of warnings) logEvent(`設定の警告: ${w}`, "warn");
+    logEvent(`設定に差分がないためruntime再構築をスキップしました (${source})`);
+    renderAll();
+    return { ok: true, stage: "noop", generation: appRuntime.currentGeneration(), error: null, cancelledRequests: 0, teardownReport: null };
   }
   const result = await appRuntime.applyConfig(config, { reason: `config reload: ${source}` });
   if (result.teardownReport) {
