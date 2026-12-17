@@ -4,6 +4,7 @@
 import { loadFromServer, loadFromFile, saveToServer, validateConfig } from "../config-loader.js";
 import { CommentStore } from "../comment-store.js";
 import { MemoryNewsHistoryStore } from "../news/selection/memory-news-history-store.js";
+import { shouldSkipConfigApply } from "./config-apply-decision.js";
 import { ManualCommentSource } from "../comment-sources.js";
 import { scrubSecrets, checkSecretStorage } from "../security.js";
 import { SettingsUI } from "../settings-ui.js";
