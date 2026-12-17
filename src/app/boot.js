@@ -66,8 +66,8 @@ const runtimeController = new BrowserRuntimeController();
 const appStore = new AppStore(createAppState({ commentStore, manualSource, ...loadReaderToggles() }));
 const state = appStore.createLegacyAdapter();
 appStore.subscribe((snapshot, action) => {
-  if (action.type === "set" && (action.key === "newsRuntimeEnabled" || action.key === "topicsRuntimeEnabled")) {
-    saveReaderToggles({ newsRuntimeEnabled: snapshot.newsRuntimeEnabled, topicsRuntimeEnabled: snapshot.topicsRuntimeEnabled });
+  if (action.type === "set" && (action.key === "newsRuntimeEnabled" || action.key === "topicsRuntimeEnabled" || action.key === "streamTopicRuntimeEnabled")) {
+    saveReaderToggles({ newsRuntimeEnabled: snapshot.newsRuntimeEnabled, topicsRuntimeEnabled: snapshot.topicsRuntimeEnabled, streamTopicRuntimeEnabled: snapshot.streamTopicRuntimeEnabled });
   }
 });
 const consoleView = new ConsoleView(document);
@@ -233,6 +233,7 @@ function renderAll() {
   void renderScreenSources();
   renderNewsPanel();
   renderTopicPanel();
+  renderStreamTopicPanel();
   renderComments();
   renderDebug();
   renderIntegrationHealth();
@@ -722,6 +723,46 @@ function renderTopicPanel() {
   renderReaderFailures(failures, topicReader, s, () => { renderTopicPanel(); appRuntime.getComponent("automationCoordinator")?.run("topics", appRuntime.getComponent("topicReader"), { manual: true }); }, renderTopicPanel);
 }
 
+// issue #293: 「只今のトピック」パネル。配信者限定表示 (配信には映らない) で、
+// 現在の要約・次回更新の目安・失敗だけを出す。overlay へ出す本文と同じ内容。
+function renderStreamTopicPanel() {
+  const current = $("#stream-topic-current");
+  const el = $("#stream-topic-status");
+  const toggle = $("#chk-stream-topic-enabled");
+  const refreshButton = $("#btn-stream-topic-refresh");
+  if (!current || !el || !toggle) return;
+  const tracker = appRuntime.getComponent("streamTopicTracker");
+  const configEnabled = !!state.config?.streamTopic?.enabled;
+  toggle.checked = state.streamTopicRuntimeEnabled !== false;
+  toggle.disabled = !configEnabled;
+  const status = tracker?.status?.() ?? null;
+  $("#stream-topic-busy").hidden = !status?.busy;
+  refreshButton.disabled = !tracker || !configEnabled || status?.busy;
+  if (!state.config) {
+    current.textContent = "";
+    el.textContent = "設定を読み込むと使えます";
+    return;
+  }
+  if (!configEnabled) {
+    current.textContent = "";
+    el.textContent = "設定で無効です (streamTopic.enabled: false)。有効化すると配信 overlay に表示されます";
+    return;
+  }
+  if (!status?.active) {
+    current.textContent = status?.topic?.text ?? "";
+    el.textContent = "操作卓のトグルで一時停止中です (overlay には非表示)";
+    return;
+  }
+  current.textContent = status?.topic?.text ?? "";
+  const parts = [];
+  if (status?.topic) parts.push(`更新: ${hhmmss(new Date(status.topic.time))}`);
+  if (status?.stale) parts.push("無発話が続いているため overlay では淡色化中");
+  if (status?.minNewComments) parts.push(`新規 ${status.inputsSinceGeneration}/${status.minNewComments}件`);
+  if (status?.nextIntervalInMs != null) parts.push(`時間トリガまで約${Math.ceil(status.nextIntervalInMs / 1000)}秒`);
+  if (status?.lastError) parts.push(`最後の生成は失敗: ${status.lastError}`);
+  el.textContent = parts.join(" / ") || "入力を待っています";
+}
+
 // news/topic panels read from TWO separate reader/pipeline instances: newsBufferedReader/
 // topicBufferedReader (生成して貯める/再生, its bufferedCount comes from here) and the
 // unwrapped newsReader/topicReader that TriggerEngine/NewsScheduleRunner actually run. Their
@@ -993,6 +1034,7 @@ appRuntime = new AppRuntime({
     isMicBargeInEnabled: () => state.micBargeInEnabled !== false,
     isNewsRuntimeEnabled: () => state.newsRuntimeEnabled !== false,
     isTopicsRuntimeEnabled: () => state.topicsRuntimeEnabled !== false,
+    isStreamTopicRuntimeEnabled: () => state.streamTopicRuntimeEnabled !== false,
     onResponseError: (error, persona) => logEvent(`「${persona?.name ?? "不明"}」応答失敗: ${scrub(error.message)}`, "error"),
     onAutomationError: (kind, error) => logEvent(`${kind === "news" ? "ニュース" : "話題"}読み上げ失敗: ${scrub(error.message)}`, "error"),
     onAutomationStart: (kind) => (kind === "news" ? renderNewsPanel() : renderTopicPanel()),
@@ -1059,7 +1101,7 @@ function bindUI() {
     speechStop: "#btn-speech-stop", speechResume: "#btn-speech-resume", speechSkip: "#btn-speech-skip", speechClear: "#btn-speech-clear",
     micStart: "#btn-mic-start", micStop: "#btn-mic-stop", micBargeIn: "#chk-mic-bargein", screenStart: "#btn-screen-start", screenStop: "#btn-screen-stop", screenRead: "#btn-screen-read",
     screenSourceRefresh: "#btn-screen-source-refresh", screenSourceSelect: "#screen-source-select",
-    newsRead: "#btn-news-read", newsGenerate: "#btn-news-generate", topicRead: "#btn-topic-read", topicGenerate: "#btn-topic-generate", newsEnabled: "#chk-news-enabled", topicsEnabled: "#chk-topics-enabled", twitchReconnect: "#btn-twitch-reconnect",
+    newsRead: "#btn-news-read", newsGenerate: "#btn-news-generate", topicRead: "#btn-topic-read", topicGenerate: "#btn-topic-generate", newsEnabled: "#chk-news-enabled", topicsEnabled: "#chk-topics-enabled", streamTopicEnabled: "#chk-stream-topic-enabled", streamTopicRefresh: "#btn-stream-topic-refresh", twitchReconnect: "#btn-twitch-reconnect",
   });
   const actions = createAppActions({
     appRuntime,
@@ -1080,7 +1122,7 @@ function bindUI() {
     getIntegrationPanel: () => integrationPanel,
     getDiagnosticExportDialog: () => diagnosticExportDialog,
     getTwitchOverviewApp: () => twitchOverviewApp,
-    render: { mic: renderMicPanel, screen: renderScreenPanel, screenSources: renderScreenSources, news: renderNewsPanel, topics: renderTopicPanel, twitchStatus: renderTwitchChatStatus, timed: refreshTimedPanels },
+    render: { mic: renderMicPanel, screen: renderScreenPanel, screenSources: renderScreenSources, news: renderNewsPanel, topics: renderTopicPanel, streamTopic: renderStreamTopicPanel, twitchStatus: renderTwitchChatStatus, timed: refreshTimedPanels },
   });
   diagnosticExportDialog = new DiagnosticExportDialog(document.querySelector("#diagnostic-export-dialog"), { document, onStatus: (status) => logEvent(`診断エクスポート: ${status}`) });
   integrationPanel = new IntegrationPanel(document.querySelector("#integration-health-dialog"), {
@@ -1110,6 +1152,7 @@ function refreshTimedPanels() {
   if (appRuntime.getComponent("personaRouter")) renderPersonas();
   if (appRuntime.getComponent("screenContext")?.summary) renderScreenPanel();
   if (state.twitchStatus?.nextRetryAt) renderTwitchChatStatus();
+  if (appRuntime.getComponent("streamTopicTracker")) renderStreamTopicPanel();
 }
 
 function boot() {

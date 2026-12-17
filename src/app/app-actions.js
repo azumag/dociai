@@ -98,8 +98,11 @@ export function createAppActions({
     readTopics: () => { render.topics?.(); component("automationCoordinator")?.run("topics", component("topicBufferedReader"), { manual: true }); },
     generateNews: () => generateReader("news", "newsBufferedReader", render.news),
     generateTopics: () => generateReader("topics", "topicBufferedReader", render.topics),
+    refreshStreamTopic: () => { component("streamTopicTracker")?.refresh(); render.streamTopic?.(); },
     setNewsEnabled: (enabled) => { store.dispatch({ type: "set", key: "newsRuntimeEnabled", value: enabled }); render.news?.(); },
     setTopicsEnabled: (enabled) => { store.dispatch({ type: "set", key: "topicsRuntimeEnabled", value: enabled }); render.topics?.(); },
+    // issue #293: トグルOFFで即時停止・即時非表示にする必要があるため、trackerへも直接反映する
+    setStreamTopicEnabled: (enabled) => { store.dispatch({ type: "set", key: "streamTopicRuntimeEnabled", value: enabled }); component("streamTopicTracker")?.applyRuntimeToggle(enabled); render.streamTopic?.(); },
     reconnectTwitch: () => {
       const source = component("sourceCoordinator")?.sources.get("twitch");
       if (source?.reconnectNow?.()) log("Twitchチャットを手動再接続します");

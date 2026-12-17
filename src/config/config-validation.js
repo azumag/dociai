@@ -56,6 +56,36 @@ export function validateConfigStructure(config) {
     const maxPendingComments = Number(t.maxPendingComments);
     if (!Number.isInteger(maxPendingComments) || maxPendingComments < 1 || maxPendingComments > 200) issues.push(issue(["commentReader", "translation", "maxPendingComments"], "range", "maxPendingComments must be an integer from 1 to 200"));
   }
+  // issue #293: streamTopic (只今のトピック)。既定OFFのため enabled 時だけ整合を検査する。
+  // 数値レンジと型は topics/news と同じ流儀。connector/persona は空文字 (=既定) を許容し、
+  // 指定時は実在する connector/persona を指す必要がある。
+  if (config.streamTopic != null) {
+    const st = config.streamTopic;
+    if (typeof st !== "object" || Array.isArray(st)) {
+      issues.push(issue(["streamTopic"], "type.object", "streamTopic must be an object"));
+    } else {
+      const intRange = (key, min, max, label) => {
+        if (st[key] === undefined) return;
+        const value = Number(st[key]);
+        if (!Number.isInteger(value) || value < min || value > max) issues.push(issue(["streamTopic", key], "range", `${label} must be an integer from ${min} to ${max}`));
+      };
+      if (st.enabled !== undefined && typeof st.enabled !== "boolean") issues.push(issue(["streamTopic", "enabled"], "type.boolean", "enabled must be a boolean"));
+      if (st.includeManual !== undefined && typeof st.includeManual !== "boolean") issues.push(issue(["streamTopic", "includeManual"], "type.boolean", "includeManual must be a boolean"));
+      if (st.showOnOverlay !== undefined && typeof st.showOnOverlay !== "boolean") issues.push(issue(["streamTopic", "showOnOverlay"], "type.boolean", "showOnOverlay must be a boolean"));
+      intRange("intervalSeconds", 0, 86400, "intervalSeconds");
+      intRange("minNewComments", 0, 500, "minNewComments");
+      intRange("windowSeconds", 10, 3600, "windowSeconds");
+      intRange("maxItems", 1, 500, "maxItems");
+      intRange("maxChars", 20, 8000, "maxChars");
+      intRange("staleSeconds", 0, 86400, "staleSeconds");
+      if (st.persona && !(config.personas ?? []).some((persona) => persona.id === st.persona)) {
+        issues.push(issue(["streamTopic", "persona"], "reference", "streamTopic.persona が実在するペルソナを指していません"));
+      }
+      if (st.connector && !config.connectors?.[st.connector]) {
+        issues.push(issue(["streamTopic", "connector"], "reference", "streamTopic.connector が実在するconnectorを指していません"));
+      }
+    }
+  }
   // issue #286: 短いコメントの文字数閾値は1〜200の整数のみ許可する。
   if (config.commentReader?.bypassMicHoldForShortComments === true) {
     const shortCommentMaxChars = Number(config.commentReader.shortCommentMaxChars);

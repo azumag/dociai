@@ -9,5 +9,6 @@ export function reduceObsMessage(state, message) {
   if (message.payload.kind === "reply") next.reply = message.payload;
   if (message.payload.kind === "speech") next.speech = message.payload;
   if (message.payload.kind === "news-attribution") next.attribution = message.payload;
+  if (message.payload.kind === "topic") next.topic = message.payload;
   return { state: next, verdict };
 }
