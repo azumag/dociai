@@ -64,12 +64,37 @@ function render(type, payload) {
   if (type === "news-attribution") renderAttribution(payload);
 }
 
+// issue #201: overlay cue の受け口。描画そのものは #202 (renderer) の仕事なので、この層では
+// protocol 検証通過の ack と transient state の管理だけを行う。短命演出は disconnect/stale で
+// 即 clear し (comment/reply/speech は既存どおり保持)、reload/resync 後は新規 cue のみ再生する。
+const activeOverlayCues = new Map();
+function clearOverlayCues() { activeOverlayCues.clear(); }
+function handleOverlayCue(payload, { sendAck }) {
+  // validation/expiration は client 層で済んでいる。accepted は「validation/asset準備の
+  // protocol 面の成功」を意味し、実際の描画 start/complete は renderer が将来送る。
+  sendAck?.("accepted");
+  activeOverlayCues.set(payload.cueInstanceId, payload);
+}
+function handleOverlayControl(payload, { synthetic } = {}) {
+  if (payload.command === "clear-all") { clearOverlayCues(); return; }
+  if (payload.command === "stop-cue") { activeOverlayCues.delete(payload.cueInstanceId); return; }
+  if (payload.command === "stop-channel") {
+    for (const [id, cue] of activeOverlayCues) if ((cue.cue?.policy?.channel ?? cue.policy?.channel) === payload.channel) activeOverlayCues.delete(id);
+  }
+}
+
 const client = new ObsClient({
   transport: {
     start(listener) { return transport.start((message) => { if (message?.protocolVersion) listener(message); else render(message?.type, message?.payload ?? {}); }); },
     send: (message) => transport.send(message), stop: () => transport.stop(),
   },
-  onState(status) { connection.textContent = ({ connected: "接続済み", stale: "再接続中（表示は保持）", disconnected: "操作卓未接続", incompatible: "protocol 非互換", error: "通信エラー", waiting: "接続待機中" })[status] ?? status; connection.dataset.state = status; },
+  onOverlayCue: handleOverlayCue,
+  onOverlayControl: handleOverlayControl,
+  onState(status) {
+    connection.textContent = ({ connected: "接続済み", stale: "再接続中（表示は保持）", disconnected: "操作卓未接続", incompatible: "protocol 非互換", error: "通信エラー", waiting: "接続待機中" })[status] ?? status; connection.dataset.state = status;
+    // 短命演出は接続が切れた瞬間に意味を失うので即clearする。incompatible/error も同様。
+    if (status !== "connected") clearOverlayCues();
+  },
   onSnapshot(snapshot) { if (snapshot.comment) render("comment", snapshot.comment); if (snapshot.reply) render("reply", snapshot.reply); if (snapshot.speech) render("speech", snapshot.speech); if (snapshot.attribution) render("news-attribution", snapshot.attribution); if (snapshot.topic) render("topic", snapshot.topic); },
 });
 client.start();

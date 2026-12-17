@@ -1,9 +1,17 @@
-export const OBS_PROTOCOL_VERSION = 1;
+// Issue #201 protocol version decision: overlay-cue/overlay-control/overlay-ack were added as
+// envelope types in v2. A v1 client treats unknown types as a validation failure and drops into
+// its error state (it cannot "safely ignore" them), so per the issue's own rule these types are
+// NOT backward compatible and the version must move. Console and obs.html ship in the same build,
+// so mismatch only affects un-reloaded overlay windows across an upgrade — those correctly show
+// "incompatible" until reloaded instead of half-rendering. The client must never enter a
+// snapshot-request loop against an incompatible peer: incompatibility is terminal for that
+// window, not retryable (see obs-client.js).
+export const OBS_PROTOCOL_VERSION = 2;
 
 const MAX_TEXT_LENGTH = 8_000;
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|cookie)/i;
 const COLOR = /^(?:#[0-9a-f]{6}|hsl\(\d{1,3}(?:\.\d+)?\s+\d{1,3}%\s+\d{1,3}%\))$/i;
-const TYPES = new Set(["hello", "snapshot-request", "snapshot", "state", "heartbeat", "stopping"]);
+const TYPES = new Set(["hello", "snapshot-request", "snapshot", "state", "heartbeat", "stopping", "overlay-cue", "overlay-control", "overlay-ack"]);
 
 function isObject(value) { return value != null && typeof value === "object" && !Array.isArray(value); }
 

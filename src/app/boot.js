@@ -73,7 +73,15 @@ appStore.subscribe((snapshot, action) => {
 const consoleView = new ConsoleView(document);
 
 let appRuntime;
-const obsBridge = new ObsBridge({ transport: platform.createObsTransport(), getGeneration: () => appRuntime.currentGeneration() });
+// issue #201: renderer ack は dispatcher の generation 寿命とは独立した恒久 bridge で受け、
+// 到着時点の現行 generation の dispatcher だけへ流す。旧 generation 宛に遅れて届いた ack は
+// dispatcher 側で unknown id の no-op になる。accepted/started は診断用で scheduler は待たず、
+// completed/stopped/rejected のみ slot 解放として扱う。
+const forwardOverlayAck = (payload) => {
+  if (!["completed", "stopped", "rejected"].includes(payload?.status)) return;
+  try { appRuntime.getComponent("eventTriggerRunner")?.overlayDispatcher?.notifyCompletion(payload.cueInstanceId, { phase: payload.status }); } catch {}
+};
+const obsBridge = new ObsBridge({ transport: platform.createObsTransport(), getGeneration: () => appRuntime.currentGeneration(), onOverlayAck: forwardOverlayAck });
 let integrationPanel = null;
 let diagnosticExportDialog = null;
 let twitchOverviewApp = null;
