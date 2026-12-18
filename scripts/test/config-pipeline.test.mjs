@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { canonicalConfigHash, canonicalizeConfig } from "../../src/config/config-canonicalize.js";
 import { processConfig } from "../../src/config/config-pipeline.js";
+import { CURRENT_SCHEMA_VERSION } from "../../src/config/config-contract.js";
 import { processConfigText } from "../../src/config/config-adapters.js";
 import { serializeConfigExport } from "../../src/config/config-export.js";
 import { importConfig } from "../../src/config/config-import.js";
@@ -90,4 +91,34 @@ test("tampered export package revision is rejected", () => {
   assert.equal(imported.ok, false);
   assert.equal(imported.stage, "import-package");
   assert.equal(imported.issues[0].code, "package.revision");
+});
+
+test("local-gguf connector with a bare model ID passes structural validation (#48)", () => {
+  const config = { schemaVersion: CURRENT_SCHEMA_VERSION, connectors: { local1: { provider: "local-gguf", model: "model-a" } } };
+  const result = processConfig(config);
+  assert.equal(result.ok, true, JSON.stringify(result.ok ? null : result.issues));
+});
+
+test("local-gguf connector with an absolute/relative path model is rejected (#48 absolute path拒否)", () => {
+  for (const bad of ["/home/user/models/model.gguf", "./models/x.gguf", "models\\x.gguf", "C:\\models\\x.gguf", "~/models/x.gguf"]) {
+    const config = { schemaVersion: CURRENT_SCHEMA_VERSION, connectors: { local1: { provider: "local-gguf", model: bad } } };
+    const result = processConfig(config);
+    assert.equal(result.ok, false, `expected rejection for ${bad}`);
+    assert.ok(result.issues.some((i) => i.code === "local-gguf.model.path"), `expected path issue for ${bad}: ${JSON.stringify(result.issues)}`);
+  }
+});
+
+test("local-gguf connector with empty/missing model is rejected", () => {
+  for (const model of ["", "   ", undefined]) {
+    const config = { schemaVersion: CURRENT_SCHEMA_VERSION, connectors: { local1: { provider: "local-gguf", ...(model === undefined ? {} : { model }) } } };
+    const result = processConfig(config);
+    assert.equal(result.ok, false);
+    assert.ok(result.issues.some((i) => i.code === "local-gguf.model.required"));
+  }
+});
+
+test("non-local-gguf connectors are unaffected by model validation", () => {
+  const config = { schemaVersion: CURRENT_SCHEMA_VERSION, connectors: { remote1: { provider: "openai-compatible", model: "gpt-x" }, m: { provider: "mock" } } };
+  const result = processConfig(config);
+  assert.equal(result.ok, true);
 });
