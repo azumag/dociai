@@ -248,6 +248,8 @@ function renderAll() {
   renderTwitchOverviewContext();
 }
 
+import { computeOverlayHealth } from "../overlay/overlay-health.js";
+
 function normalizeExternalHealth(status) {
   if (["healthy", "connected", "ready", "online"].includes(status)) return "ready";
   if (["checking", "connecting", "starting"].includes(status)) return "checking";
@@ -296,6 +298,26 @@ function integrationHealthServices() {
     const eventTriggerCount = Object.keys(config.eventTriggers ?? {}).length;
     const status = eventTriggerStatus?.lastError ? "error" : eventTriggerStatus?.subscribed ? "ready" : "unknown";
     add("event-triggers", "Event Trigger", "stream", eventTriggerCount > 0, status, { critical: false, metrics: eventTriggerStatus ? { triggerCount: eventTriggerStatus.triggerCount, lastEventAt: eventTriggerStatus.lastEventAt } : {} });
+  }
+  // Issue #204: overlay演出 health row — asset service の有無・直近失敗の stable code・
+  // queue/activity counters を、dispatcher の公開 surface (stats+trace) だけから導出する。
+  // path/token/raw payload は metrics に乗せない (spec の表示要件)。
+  {
+    const eventTriggerRunner = appRuntime.getComponent("eventTriggerRunner");
+    const dispatcher = eventTriggerRunner?.overlayDispatcher;
+    const overlayRuleCount = Object.values(config.eventTriggers ?? {}).filter((rule) => Array.isArray(rule?.actions) && rule.actions.some((action) => action?.kind === "overlay-cue")).length;
+    const overlayHealth = computeOverlayHealth({
+      dispatcherStats: dispatcher?.stats?.() ?? null,
+      traceEntries: dispatcher?.trace?.list?.() ?? [],
+      assetServiceAvailable: typeof globalThis.window?.dociai?.overlayAssets?.getPlaybackHandle === "function",
+      obsConnected: (obsBridge?.diagnostics?.()?.clients ?? 0) > 0,
+      overlayRuleCount,
+    });
+    add("overlay", "OBS演出", "output", overlayHealth.enabled, overlayHealth.status, {
+      critical: false,
+      metrics: overlayHealth.metrics,
+      action: overlayHealth.status === "ready" ? "open_diagnostics" : "open_settings",
+    });
   }
   {
     const translationModel = state.translationModelStatus;

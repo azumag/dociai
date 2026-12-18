@@ -68,3 +68,19 @@ OBS側でクロップ・拡縮して調整する。
 - 操作卓の「マイク監視」パネルにある「発話検知でAIの読み上げに割り込む」トグルで、
   この割り込み動作そのものをセッション中いつでもON/OFFできる (config保存不要・即時反映)。
   OFFにしてもマイク監視自体は継続し、メーター表示や発話検知ログはそのまま出る。
+
+## overlay stage（issue #204 追記）
+
+`obs.html` には persistent なコメント/返信/発話表示とは別に `#obs-overlay-stage` があり、
+Twitch イベント連動の短命演出（overlay-cue）がここに再生されます。利用手順は
+[obs-overlay-events.md](./obs-overlay-events.md) を参照してください。
+
+運用上有用な性質:
+
+- overlay cue は**短命**です。ウィンドウの reload、再接続、generation 変更では
+  snapshot 復元されず、その場で消えます。これは意図した仕様で、配信映像に
+  古い演出が残らないことを優先しています
+- protocol は versioned です（`overlay-cue-v1` capability）。アプリとウィンドウの
+  version が合わない場合は互換性なしと表示され、演出は再生されません
+- cue の zIndex は stage 内に閉じており、既存のコメント/返信/発話表示を覆うことは
+  ありません
