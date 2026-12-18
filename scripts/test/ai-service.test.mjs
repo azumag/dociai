@@ -389,3 +389,121 @@ test("AiService maps provider failures, missing configuration, and cancellation"
     await assert.rejects(timedOut.chat(input("remote")), (error) => error.code === "TIMEOUT");
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
+
+// issue #48: local-gguf connector adapter — ローカル runtime を他 provider と同じ chat()
+// 契約で利用する。load/unload は利用側へ露出せず adapter が暗黙に行う。
+function fakeLocalLlmRuntime({ state = { status: "idle" }, capabilities = { available: true }, events = [] } = {}) {
+  const calls = { load: [], cancel: [], generate: [] };
+  return {
+    calls,
+    async initialize() { return capabilities; },
+    getCapabilities() { return capabilities; },
+    getState() { return state; },
+    async load(input) { calls.load.push(input); state = { status: "ready", model: { modelId: input.modelId, contextSize: 4096 } }; return state.model; },
+    async unload() {},
+    async *generate(input, context) {
+      calls.generate.push({ input, requestId: context.requestId });
+      for (const event of events) yield { ...event, requestId: context.requestId };
+    },
+    cancel(requestId) { calls.cancel.push(requestId); return true; },
+    createRequestContext(ownerId, requestId) {
+      return { requestId: requestId ?? `local-${calls.generate.length + 1}`, serviceId: "local-llm", generation: 1, ownerId, signal: new AbortController().signal, startedAt: Date.now() };
+    },
+  };
+}
+
+test("AiService local-gguf: drains generation events into chat() result with usage", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 4096 } },
+      events: [
+        { type: "token", text: "こんにちは" },
+        { type: "done", text: "こんにちは", metrics: { promptTokens: 5, generatedTokens: 3 } },
+      ],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    const result = await service.chat(input("local1"));
+    assert.equal(result.text, "こんにちは");
+    assert.deepEqual(result.usage, { promptTokens: 5, completionTokens: 3, totalTokens: 8 });
+    assert.equal(result.finishReason, "stop");
+    assert.equal(runtime.calls.load.length, 0, "resident model must not be re-loaded");
+    assert.equal(runtime.calls.generate.length, 1);
+    assert.equal(runtime.calls.generate[0].input.modelId, "model-a");
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: implicitly loads the model when not resident (not exposed to callers)", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-b" } });
+    const runtime = fakeLocalLlmRuntime({
+      events: [{ type: "done", text: "応答", metrics: { promptTokens: 1, generatedTokens: 1 } }],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    const result = await service.chat(input("local1"));
+    assert.equal(result.text, "応答");
+    assert.deepEqual(runtime.calls.load, [{ modelId: "model-b" }], "implicit load with the connector's model id");
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: unavailable runtime surfaces as UNAVAILABLE without fetch", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({ capabilities: { available: false, reason: "native binding missing" } });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    await assert.rejects(() => service.chat(input("local1")), /unavailable/i);
+    assert.equal(runtime.calls.generate.length, 0);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: missing runtime wiring surfaces as UNAVAILABLE", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); });
+    await assert.rejects(() => service.chat(input("local1")), /not wired|unavailable/i);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: generation error event surfaces as a service error", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 4096 } },
+      events: [{ type: "error", error: { code: "GENERATION_FAILED", message: "context overflow" } }],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    await assert.rejects(() => service.chat(input("local1")), /context overflow/);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: streaming tokens are forwarded without double-counting the done text", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 4096 } },
+      events: [
+        { type: "token", text: "abc" },
+        { type: "done", text: "abc", metrics: { promptTokens: 1, generatedTokens: 1 } },
+      ],
+    });
+    const tokens = [];
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, (event) => tokens.push(event.text), runtime);
+    const result = await service.chat(input("local1", { stream: true }));
+    assert.deepEqual(tokens, ["abc"], "token forwarded exactly once");
+    assert.equal(result.text, "abc", "streamed text not doubled by done.text");
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("createConnector in Browser returns explicit unavailable connector for local-gguf (issue #48)", async () => {
+  // Browser (serve.py) 経路では local runtime が存在しない。誤って OpenAI互換へ流して
+  // 意味不明な接続エラーにせず、Electron 版を案内する明示的な unavailable にする。
+  const connector = createConnector("local1", { provider: "local-gguf", model: "model-a" });
+  assert.equal(connector.provider, "local-gguf");
+  await assert.rejects(() => connector.chat([{ role: "user", content: "hi" }]), /Electron 版でのみ利用できます/);
+});

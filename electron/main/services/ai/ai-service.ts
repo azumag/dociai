@@ -10,6 +10,8 @@ import { openAiCompatibleChat } from "./providers/openai-compatible";
 import { miniMaxChat } from "./providers/minimax";
 import { mockChat } from "./providers/mock";
 import { miniMaxWebSearch } from "./providers/minimax-search";
+import { localGgufChat } from "./providers/local-gguf";
+import type { LocalLlmService } from "../local-llm/local-llm-service";
 
 const maxMessages = 64;
 const maxChars = 128000;
@@ -34,7 +36,7 @@ function assertMessages(messages: AiMessage[]): void {
 export class AiService {
   readonly runtime = new ServiceRuntime("ai");
   readonly #opencodeSessionIds = new Map<string, string>();
-  constructor(private readonly configRepository: ConfigRepository, private readonly secretStore: SecretStore, private readonly fetchFn: typeof fetch = fetch, private readonly emitToken: (event: AiTokenEvent) => void = () => {}) {}
+  constructor(private readonly configRepository: ConfigRepository, private readonly secretStore: SecretStore, private readonly fetchFn: typeof fetch = fetch, private readonly emitToken: (event: AiTokenEvent) => void = () => {}, private readonly localLlmRuntime?: LocalLlmService) {}
 
   #opencodeSessionId(connectorId: string): string {
     const existing = this.#opencodeSessionIds.get(connectorId);
@@ -72,6 +74,9 @@ export class AiService {
     try {
       const result = await retryWithPolicy(async () => {
         if (config.provider === "mock") return mockChat(input.messages, options);
+        // local-gguf はローカル runtime 経由 — provider 固有処理は adapter 内に閉じる
+        // (issue #48: 利用側へ provider 分岐を広げない)。
+        if (config.provider === "local-gguf") return localGgufChat(this.localLlmRuntime, config, input.messages, options, handle.context.signal);
         if (requestConfig.provider === "minimax") return miniMaxChat(this.fetchFn, { ...requestConfig, apiKey: requestConfig.apiKey ?? "" }, input.messages, options, handle.context.signal);
         return openAiCompatibleChat(this.fetchFn, requestConfig, input.messages, options, handle.context.signal);
       }, { maxAttempts: 1 + config.retries, baseDelayMs: 500, maxDelayMs: 5000 }, handle.context);
