@@ -21,6 +21,7 @@ import { validateConfigStructure } from "./config/config-validation.js";
 import { fieldMetadataForIssue } from "./settings/settings-field-registry.js";
 import { navigateToIssue } from "./settings/settings-navigation.js";
 import { showDiscardChangesDialog } from "./ui/dialogs/discard-changes-dialog.js";
+import { renderOverlayAssetsPanel } from "./settings-ui/overlay-assets-panel.js";
 import { serializeConfigExport } from "./config/config-export.js";
 import { createTabsController } from "./settings/a11y/tabs-controller.js";
 import { createLiveAnnouncer } from "./settings/a11y/live-region.js";
@@ -318,6 +319,7 @@ export class SettingsUI {
       ["news", "ニュース", "RSS / 要約"],
       ["topics", "話題", "Todoist / 配信ネタ"],
       ["streamTopic", "只今のトピック", "雑談の1行要約"],
+      ["overlayAssets", "OBS演出アセット", "画像・効果音の管理"],
       ["sources", "コメントソース", "Twitch 等"],
       ["captions", "英語CC", "Twitch 英語字幕"],
     ];
@@ -446,6 +448,7 @@ export class SettingsUI {
     else if (tab === "news") this.#renderNews();
     else if (tab === "topics") this.#renderTopics();
     else if (tab === "streamTopic") this.#renderStreamTopic();
+    else if (tab === "overlayAssets") this.#renderOverlayAssets();
     else if (tab === "sources") this.#renderSources();
     else if (tab === "captions") this.#renderCaptions();
     this._body.scrollTop = 0;
@@ -1790,6 +1793,25 @@ export class SettingsUI {
       this._body.append(c);
     }
     this._body.append(addButton);
+  }
+
+  // ---- OBS演出アセット管理 (issue #305) ----
+  // picker (#203) とは別の独立管理画面。一覧・使用中rule数・storage使用量・参照中deleteの
+  // 理由表示を1箇所に集約する。描画ロジック本体は settings-ui/overlay-assets-panel.js に
+  // 分離して unit test 可能にしてある。absolute path は API 契約上ここに到達しない。
+  #renderOverlayAssets() {
+    const title = document.createElement("div");
+    title.className = "card-title";
+    title.textContent = "OBS演出アセット";
+    const { card, body: cardBody } = this.#card([title]);
+    const container = document.createElement("div");
+    cardBody.append(container);
+    this._body.append(card);
+    renderOverlayAssetsPanel(container, {
+      document,
+      api: globalThis.window?.dociai?.overlayAssets ?? null,
+      eventTriggers: this.draft?.eventTriggers ?? {},
+    });
   }
 
   // ---- topics ----
