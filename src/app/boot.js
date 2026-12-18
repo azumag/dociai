@@ -19,6 +19,7 @@ import { ObsBridge } from "../obs/obs-bridge.js";
 import { IntegrationPanel } from "../ui/integrations/integration-panel.js";
 import { DiagnosticExportDialog } from "../ui/integrations/diagnostic-export-dialog.js";
 import { TwitchOverviewApp } from "../twitch-ui/views/overview.js";
+import { ModelManagerApp } from "../model-manager/model-manager-app.js";
 import { deriveSimulationStatus } from "../twitch-ui/history/history-store.js";
 import { AppRuntime } from "./app-runtime.js";
 import { createDociaiRuntimeFactory, selectPlatformAdapter, personaColorFor } from "./runtime-factory.js";
@@ -85,6 +86,7 @@ const obsBridge = new ObsBridge({ transport: platform.createObsTransport(), getG
 let integrationPanel = null;
 let diagnosticExportDialog = null;
 let twitchOverviewApp = null;
+let modelManagerApp = null;
 let screenSources = [];
 
 const scrub = (text) => scrubSecrets(text, state.secrets);
@@ -1127,6 +1129,7 @@ function bindUI() {
     loadServer: "#btn-load-server", loadFile: "#btn-load-file", fileInput: "#file-input", settings: "#btn-settings",
     integrationsOpen: "#btn-integrations-open", integrationsOpenPanel: "#btn-integrations-open-panel",
     twitchOverviewOpen: "#btn-twitch-overview-open",
+    modelManagerOpen: "#btn-model-manager-open",
     commentForm: "#comment-form", commentText: "#comment-text", commentAuthor: "#comment-author",
     speechStop: "#btn-speech-stop", speechResume: "#btn-speech-resume", speechSkip: "#btn-speech-skip", speechClear: "#btn-speech-clear",
     micStart: "#btn-mic-start", micStop: "#btn-mic-stop", micBargeIn: "#chk-mic-bargein", screenStart: "#btn-screen-start", screenStop: "#btn-screen-stop", screenRead: "#btn-screen-read",
@@ -1152,6 +1155,7 @@ function bindUI() {
     getIntegrationPanel: () => integrationPanel,
     getDiagnosticExportDialog: () => diagnosticExportDialog,
     getTwitchOverviewApp: () => twitchOverviewApp,
+    getModelManagerApp: () => modelManagerApp,
     render: { mic: renderMicPanel, screen: renderScreenPanel, screenSources: renderScreenSources, news: renderNewsPanel, topics: renderTopicPanel, streamTopic: renderStreamTopicPanel, twitchStatus: renderTwitchChatStatus, timed: refreshTimedPanels },
   });
   diagnosticExportDialog = new DiagnosticExportDialog(document.querySelector("#diagnostic-export-dialog"), { document, onStatus: (status) => logEvent(`診断エクスポート: ${status}`) });
@@ -1163,6 +1167,7 @@ function bindUI() {
     onNotify: renderIntegrationNotice,
     onExport: () => diagnosticExportDialog.open(integrationPanel.exportPayload({ build: "web" })),
   });
+  modelManagerApp = new ModelManagerApp(document.querySelector("#model-manager-dialog"), {});
   twitchOverviewApp = new TwitchOverviewApp(document.querySelector("#twitch-overview-dialog"), {
     document,
     onOpenSettings: () => settingsUI.open(),

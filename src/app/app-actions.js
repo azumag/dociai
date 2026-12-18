@@ -24,6 +24,7 @@ export function createAppActions({
   // callback wants settingsUI, which this factory already has directly (unlike IntegrationPanel it
   // needs no actions.* callback of its own, but boot.js still wires it after bindUI() for symmetry).
   getTwitchOverviewApp = () => null,
+  getModelManagerApp = () => null,
   log = () => {},
   scrub = (text) => text,
   loadServer,
@@ -112,6 +113,7 @@ export function createAppActions({
     openIntegrationsPanel: () => getIntegrationPanel()?.open(),
     integrationAction: (action, service) => handleIntegrationAction(action, service, { appRuntime, settingsUI, getIntegrationPanel, getDiagnosticExportDialog, log }),
     openTwitchOverview: () => getTwitchOverviewApp()?.open(),
+    openModelManager: () => getModelManagerApp()?.open(),
     refreshTimedPanels: () => render.timed?.(),
   };
 }
