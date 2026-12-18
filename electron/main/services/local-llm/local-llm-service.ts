@@ -315,6 +315,14 @@ export class LocalLlmService implements LocalLlmServiceInterface {
     }
   }
 
+  /** #48 token budget: token count under the RESIDENT model's tokenizer, or null when no model
+   * is resident (or the backend tokenizer is unavailable) — callers must treat null as "exact
+   * count unavailable" and fall back to a character-based approximation. Synchronous because the
+   * tokenizer itself is synchronous; exposed as a narrow query, never a state mutation. */
+  tokenize(text: string): number | null {
+    return this.#modelRuntime?.tokenize(text) ?? null;
+  }
+
   async unload(input: { force?: boolean }, context: RequestContext): Promise<void> {
     void context;
     this.#assertNotDisposed();

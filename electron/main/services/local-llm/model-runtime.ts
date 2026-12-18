@@ -202,6 +202,20 @@ export class ModelRuntime {
     }
   }
 
+  /** Counts the tokens `text` would encode to under the resident model's tokenizer, or null when
+   * no model is loaded / the backend tokenizer throws. Exposed for #48's token-budget context
+   * trimming: the tokenizer is a pure function of the loaded model's vocabulary, so this is safe
+   * to call in any residency state (including mid-generation — tokenize() is synchronous and
+   * never touches the generation session/context). */
+  tokenize(text: string): number | null {
+    if (!this.#model) return null;
+    try {
+      return this.#model.tokenize(text).length;
+    } catch {
+      return null;
+    }
+  }
+
   #estimatePromptTokens(input: GenerateRuntimeInput): number {
     if (!this.#model) return 0;
     try {

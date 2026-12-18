@@ -403,6 +403,11 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
     return { requestId };
   }, options);
   register(CHANNELS.LOCAL_LLM_RUNTIME_CANCEL, (event, input) => ({ cancelled: requireRuntime().cancel(expectString(input, "requestId", 256)) }), options);
+  // #48 token budget: exact token counting under the resident model's tokenizer. The 200k-char
+  // cap bounds the synchronous CPU cost of tokenize() in the main process; prompts in practice
+  // are two orders of magnitude smaller. `tokens: null` (no resident model) is a normal response,
+  // not an error — the renderer's trimmer falls back to character approximation.
+  register(CHANNELS.LOCAL_LLM_RUNTIME_TOKENIZE, (event, input) => ({ tokens: requireRuntime().tokenize(expectString(input, "text", 200_000)) }), options);
   register(CHANNELS.TRANSLATION_TRANSLATE, (event, input) => options.translationService.translate(parseTranslateInput(input)), options);
   register(CHANNELS.TRANSLATION_CANCEL, (event, input) => ({ cancelled: options.translationService.cancel(expectString(input, "requestId", 256)) }), options);
   register(CHANNELS.TRANSLATION_STATUS, (event, input) => { expectNoInput(input); return options.translationService.status(); }, options);
