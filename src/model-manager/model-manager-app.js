@@ -12,6 +12,8 @@ import { renderInstalledView } from "./views/installed.js";
 import { renderRuntimeView } from "./views/runtime.js";
 import { createRuntimeController } from "./runtime-controller.js";
 import { createTestConsole } from "./views/test-console.js";
+import { createRemoveModelDialog } from "./dialogs/remove-model-dialog.js";
+import { createRepairPreviewDialog } from "./dialogs/repair-preview-dialog.js";
 
 const ROUTE_LABELS = Object.freeze({
   overview: "概要",
@@ -35,6 +37,8 @@ export class ModelManagerApp {
     this.runtimeState = null;
     this.runtimeControllerBridge = bridge;
     this.testConsole = null;
+    this.removeModelDialog = createRemoveModelDialog({ bridge, document });
+    this.repairDialog = createRepairPreviewDialog({ bridge, document });
     this.runtimeController = createRuntimeController({
       bridge,
       onChange: (runtimeState) => {
@@ -142,7 +146,22 @@ export class ModelManagerApp {
 
     const viewProps = { state, actions: this.controller.actions };
     if (state.view.route === "catalog") this.contentRoot.appendChild(renderCatalogView(viewProps));
-    else if (state.view.route === "installed") this.contentRoot.appendChild(renderInstalledView(viewProps));
+    else if (state.view.route === "installed") {
+      // 削除/repair の dialog は contentRoot の外 (shell 直下) に mount する — snapshot
+      // event で contentRoot が再描画されても confirm 操作が中断されないようにするため。
+      const dialogActions = {
+        ...viewProps.actions,
+        removeModel: async (modelId) => {
+          const result = await this.removeModelDialog.open(modelId);
+          if (result.ok) this.root.appendChild(result.element);
+        },
+        repairScan: async () => {
+          const result = await this.repairDialog.open();
+          if (result.ok) this.root.appendChild(result.element);
+        },
+      };
+      this.contentRoot.appendChild(renderInstalledView({ state, actions: dialogActions }));
+    }
     else if (state.view.route === "runtime") {
       const installedModels = state.sync.models
         .filter((row) => row.installed)
@@ -206,6 +225,8 @@ export class ModelManagerApp {
     this.controller.dispose();
     this.runtimeController.dispose();
     this.testConsole?.dispose();
+    this.removeModelDialog.close();
+    this.repairDialog.close();
     if (this.root?.open) this.root.close();
   }
 }
