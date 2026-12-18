@@ -15,7 +15,7 @@
 import fs from "node:fs/promises";
 import type { RequestContext } from "../../../shared/services/service-contract";
 import type { GenerateInput, LoadModelInput, LoadPhase, LoadedModelSummary, LocalLlmCapabilities, LocalLlmState, LocalLlmService as LocalLlmServiceInterface } from "../../../shared/local-llm/contract";
-import type { GenerationEvent, LoadProgressEvent } from "../../../shared/local-llm/events";
+import type { GenerationEvent, LoadProgressEvent, LocalLlmStateChangeEvent } from "../../../shared/local-llm/events";
 import { validateGenerateInput, validateLoadModelInput } from "../../../shared/local-llm/schemas";
 import { readGgufHeader } from "./models/gguf-metadata-reader";
 import { NativeLoader } from "./native-loader";
@@ -48,6 +48,12 @@ export type LocalLlmServiceDeps = {
    * constructor-injected emitter instead, mirroring ModelRepositoryOptions.emitDownloadProgress's
    * identical role for #76's download service. */
   emitLoadProgress?: (event: LoadProgressEvent) => void;
+  /** Optional observer notified after every successful state-machine transition, emitted from the
+   * single #setState funnel so no caller path can bypass it (IPC-driven, connector-driven, or
+   * internal). The service still owns no idle/residency POLICY — this hook exists so the wiring
+   * layer (index.ts's IdleUnloadController) can react to readiness/generation/unload without
+   * polling or wrapping the service, keeping #45's "reacts to explicit calls only" design intact. */
+  onStateChange?: (event: LocalLlmStateChangeEvent) => void;
 };
 
 const SERVICE_ID = "local-llm";
@@ -111,6 +117,7 @@ export class LocalLlmService implements LocalLlmServiceInterface {
   readonly #queue: GenerationQueue;
   readonly #createModelRuntime: (llama: LlamaLike, module: LlamaModuleApi) => ModelRuntime;
   readonly #emitLoadProgress: (event: LoadProgressEvent) => void;
+  readonly #onStateChange: (event: LocalLlmStateChangeEvent) => void;
   #modelRuntime: ModelRuntime | null = null;
   #llamaHandle: { llama: LlamaLike; module: LlamaModuleApi } | null = null;
   #generation = 0;
@@ -125,6 +132,7 @@ export class LocalLlmService implements LocalLlmServiceInterface {
     this.#queue = new GenerationQueue({ maxPending: deps.maxPending });
     this.#createModelRuntime = deps.createModelRuntime ?? ((llama, module) => new ModelRuntime(llama, module, { clock: { now: this.#now } }));
     this.#emitLoadProgress = deps.emitLoadProgress ?? (() => {});
+    this.#onStateChange = deps.onStateChange ?? (() => {});
     this.#capabilities = { available: false, reason: "not initialized", platform: process.platform, arch: process.arch };
   }
 
@@ -506,5 +514,14 @@ export class LocalLlmService implements LocalLlmServiceInterface {
   #setState(next: LocalLlmState): void {
     assertLocalLlmTransition(this.#state.status as LocalLlmStatus, next.status);
     this.#state = next;
+    // A throwing observer must never corrupt the state machine — the transition above is already
+    // committed, so listener errors are swallowed here (the hook is a fire-and-forget fact
+    // report, mirroring emitLoadProgress's role; the idle-unload wiring treats a lost event as
+    // no worse than the pre-hook status quo).
+    try {
+      this.#onStateChange({ status: next.status, at: this.#now() });
+    } catch {
+      // intentionally ignored — see above
+    }
   }
 }

@@ -85,6 +85,22 @@ export function renderRuntimeView({ runtimeState, installedModels, actions }) {
   }
   container.appendChild(statusSection);
 
+  // #49 idle countdown — resident model が置かれている場合の自動 unload までの残り時間。
+  // deadlineMs は絶対時刻なので描画時点の差分を出し、tick は controller の 1s interval が駆動する。
+  const idleInfo = detail?.idle;
+  if ((runtimeState.status === "ready" || runtimeState.status === "generating") && idleInfo?.deadlineMs) {
+    const remainingSec = Math.max(0, Math.round((idleInfo.deadlineMs - Date.now()) / 1000));
+    const minutes = Math.floor(remainingSec / 60);
+    const seconds = remainingSec % 60;
+    const countdown = document.createElement("p");
+    countdown.className = "runtime-idle-countdown muted";
+    countdown.dataset.mmKey = "runtime-idle-countdown";
+    countdown.textContent = remainingSec > 0
+      ? `無操作時の自動 unload まで あと${minutes > 0 ? `${minutes}分` : ""}${seconds}秒`
+      : "まもなく自動 unload されます";
+    statusSection.appendChild(countdown);
+  }
+
   // エラーと action 提示
   if (runtimeState.error || detail?.status === "error") {
     const errorShape = detail?.status === "error" ? detail.error : null;
@@ -140,6 +156,14 @@ export function renderRuntimeView({ runtimeState, installedModels, actions }) {
     unload.disabled = busy;
     unload.addEventListener("click", () => actions.unloadModel());
     actionBar.appendChild(unload);
+    if (detail?.idle?.deadlineMs) {
+      const keep = document.createElement("button");
+      keep.type = "button";
+      keep.textContent = "loadしたままにする";
+      keep.title = "自動 unload の countdown をリセットします";
+      keep.addEventListener("click", () => actions.keepLoaded());
+      actionBar.appendChild(keep);
+    }
   }
   if (runtimeState.status === "generating" && detail?.requestId) {
     const cancel = document.createElement("button");

@@ -1171,3 +1171,85 @@ test("Stability: generate/cancel 50 times never deadlocks; the queue always drai
     await cleanup(directory);
   }
 });
+
+// --- #49: onStateChange hook (idle countdown wiring foundation) ---
+// #setState is the single funnel for every transition; the hook must fire after every committed
+// transition regardless of which caller path (load/unload/generate) drove it, and a throwing
+// listener must never corrupt the state machine.
+
+test("onStateChange: fires for load(ready) and unload(idle) transitions in order", async () => {
+  const directory = await tempDir("dociai-local-llm-svc-statechange-");
+  try {
+    const fake = createFakeLlamaModule();
+    const models = [await writeFixtureModel(directory, "fixture-model")];
+    const repository = createFakeModelRepository(models);
+    const { modules } = await loadModules();
+    const events = [];
+    const service = new modules.LocalLlmService({
+      modelRepository: repository,
+      nativeLoaderDeps: fakeNativeLoaderDeps(fake),
+      onStateChange: (event) => events.push(event.status),
+    });
+    await service.initialize();
+    const before = events.length; // initialize may emit transitions (idle -> none expected)
+    const context = service.createRequestContext();
+    await service.load({ modelId: "fixture-model" }, context);
+    const afterLoad = events.slice(before);
+    assert.ok(afterLoad.includes("loading"), `loading emitted: ${afterLoad}`);
+    assert.equal(afterLoad[afterLoad.length - 1], "ready", `ready is terminal for load: ${afterLoad}`);
+    await service.unload({}, service.createRequestContext());
+    const allEvents = events.slice(before);
+    assert.ok(allEvents.includes("unloading"), `unloading emitted: ${allEvents}`);
+    assert.equal(events[events.length - 1], "idle", "idle is terminal for unload");
+    for (const event of events) assert.equal(typeof event, "string");
+    await service.dispose();
+  } finally {
+    await cleanup(directory);
+  }
+});
+
+test("onStateChange: generation transitions generating -> ready (generation settle re-arms countdown)", async () => {
+  const directory = await tempDir("dociai-local-llm-svc-statechange-gen-");
+  try {
+    const fake = createFakeLlamaModule();
+    const models = [await writeFixtureModel(directory, "fixture-model")];
+    const repository = createFakeModelRepository(models);
+    const { modules } = await loadModules();
+    const events = [];
+    const service = new modules.LocalLlmService({
+      modelRepository: repository,
+      nativeLoaderDeps: fakeNativeLoaderDeps(fake),
+      onStateChange: (event) => events.push(event.status),
+    });
+    await service.initialize();
+    await service.load({ modelId: "fixture-model" }, service.createRequestContext());
+    events.length = 0;
+    const stream = service.generate({ modelId: "fixture-model", messages: [{ role: "user", content: "hi" }] }, service.createRequestContext());
+    for await (const event of stream) void event;
+    assert.deepEqual(events, ["generating", "ready"], `generation settles back to ready: ${events}`);
+    await service.dispose();
+  } finally {
+    await cleanup(directory);
+  }
+});
+
+test("onStateChange: a throwing listener does not corrupt the state machine", async () => {
+  const directory = await tempDir("dociai-local-llm-svc-statechange-throw-");
+  try {
+    const fake = createFakeLlamaModule();
+    const models = [await writeFixtureModel(directory, "fixture-model")];
+    const repository = createFakeModelRepository(models);
+    const { modules } = await loadModules();
+    const service = new modules.LocalLlmService({
+      modelRepository: repository,
+      nativeLoaderDeps: fakeNativeLoaderDeps(fake),
+      onStateChange: () => { throw new Error("listener bug"); },
+    });
+    await service.initialize();
+    await service.load({ modelId: "fixture-model" }, service.createRequestContext());
+    assert.equal(service.getState().status, "ready", "state machine intact despite throwing listener");
+    await service.dispose();
+  } finally {
+    await cleanup(directory);
+  }
+});

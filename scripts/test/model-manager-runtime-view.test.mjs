@@ -56,7 +56,7 @@ function makeRuntimeState(overrides = {}) {
 
 function makeActions() {
   const calls = [];
-  return { calls, loadModel: (id) => calls.push(["load", id]), unloadModel: () => calls.push(["unload"]), cancelGeneration: (id) => calls.push(["cancel", id]), refresh: () => calls.push(["refresh"]) };
+  return { calls, loadModel: (id) => calls.push(["load", id]), unloadModel: () => calls.push(["unload"]), cancelGeneration: (id) => calls.push(["cancel", id]), keepLoaded: () => calls.push(["keepLoaded"]), refresh: () => calls.push(["refresh"]) };
 }
 
 const MODEL = { modelId: "m1", displayName: "Test Model", backend: "cpu", contextSize: 4096, sizeBytes: 1, loadedAt: "", loadDurationMs: 1 };
@@ -172,4 +172,42 @@ test("controller: no bridge means unavailable without throwing", async () => {
   controller.start();
   await controller.refresh();
   assert.equal(latest.status, "unavailable");
+});
+
+// --- #49 idle countdown ---
+// detail.idle は main の state IPC が merge する additive フィールド ({timeoutMs, deadlineMs})。
+// countdown は秒刻みで再描画されるため、表示は「残り秒数の概算」であることを許容する。
+
+test("ready state with armed idle deadline shows countdown and keep-loaded action", () => {
+  const actions = makeActions();
+  const deadlineMs = Date.now() + 4 * 60_000 + 30_000; // 4分30秒後
+  const detail = { status: "ready", model: MODEL, idle: { timeoutMs: 5 * 60_000, deadlineMs } };
+  const view = renderRuntimeView({ runtimeState: makeRuntimeState({ status: "ready", detail }), installedModels: [], actions });
+  const text = collectText(view);
+  assert.ok(text.includes("自動 unload"), `countdown text present: ${text}`);
+  assert.ok(text.includes("4分"), `minute granularity shown: ${text}`);
+  const keep = view.findButtonByText("loadしたままにする");
+  assert.ok(keep, "keep-loaded button rendered");
+  keep.click();
+  assert.deepEqual(actions.calls, [["keepLoaded"]]);
+});
+
+test("ready state without armed deadline shows neither countdown nor keep-loaded", () => {
+  const detail = { status: "ready", model: MODEL, idle: { timeoutMs: 5 * 60_000, deadlineMs: null } };
+  const view = renderRuntimeView({ runtimeState: makeRuntimeState({ status: "ready", detail }), installedModels: [], actions: makeActions() });
+  const text = collectText(view);
+  assert.ok(!text.includes("自動 unload"), "no countdown when not armed");
+  assert.equal(view.findButtonByText("loadしたままにする"), null);
+});
+
+test("idle (no resident model) never shows countdown even if detail carries a stale deadline", () => {
+  const detail = { status: "idle", idle: { timeoutMs: 5 * 60_000, deadlineMs: Date.now() + 60_000 } };
+  const view = renderRuntimeView({ runtimeState: makeRuntimeState({ detail }), installedModels: [], actions: makeActions() });
+  assert.ok(!collectText(view).includes("自動 unload"));
+});
+
+test("expired deadline renders the imminent-unload message", () => {
+  const detail = { status: "ready", model: MODEL, idle: { timeoutMs: 5 * 60_000, deadlineMs: Date.now() - 1000 } };
+  const view = renderRuntimeView({ runtimeState: makeRuntimeState({ status: "ready", detail }), installedModels: [], actions: makeActions() });
+  assert.ok(collectText(view).includes("まもなく自動 unload"));
 });

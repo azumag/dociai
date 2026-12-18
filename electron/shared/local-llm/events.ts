@@ -1,7 +1,7 @@
 // Streaming/event shapes for the Local LLM inference service (#45) — the counterpart to
 // contract.ts's request/response shapes, mirroring this repo's existing service-contract.ts
 // (request plumbing) vs. service-events.ts (event stream shapes) split.
-import type { LocalLlmErrorShape, LoadPhase } from "./contract";
+import type { LocalLlmErrorShape, LoadPhase, LocalLlmStatus } from "./contract";
 
 /** Emitted once per load() phase transition (see model-runtime.ts's load sequence). Not part of
  * generate()'s AsyncIterable — load() itself stays a plain Promise per the issue's public
@@ -37,3 +37,10 @@ export const LOCAL_LLM_GENERATION_EVENT_TYPE = "localLlm:runtime:generation";
 
 /** APP_EVENT type for load() phase progress events. */
 export const LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE = "localLlm:runtime:load-progress";
+
+/** Emitted once per LocalLlmService state-machine transition (#45 deliberately keeps no observer
+ * surface of its own; this is the same constructor-injected-emitter idiom as LoadProgressEvent,
+ * added so the residency/idle-unload wiring in index.ts can react to readiness/unload/generation
+ * without polling — see issue #49's "idle countdown" completion condition). `status` is the NEW
+ * state after the transition. */
+export type LocalLlmStateChangeEvent = { status: LocalLlmStatus; at: number };

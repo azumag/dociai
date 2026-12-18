@@ -75,6 +75,7 @@ export const CHANNELS = Object.freeze({
   LOCAL_LLM_RUNTIME_UNLOAD: "local-llm:runtime:unload",
   LOCAL_LLM_RUNTIME_GENERATE: "local-llm:runtime:generate",
   LOCAL_LLM_RUNTIME_CANCEL: "local-llm:runtime:cancel",
+  LOCAL_LLM_RUNTIME_KEEP_LOADED: "local-llm:runtime:keep-loaded",
   TRANSLATION_TRANSLATE: "translation:translate",
   TRANSLATION_CANCEL: "translation:cancel",
   TRANSLATION_STATUS: "translation:status",

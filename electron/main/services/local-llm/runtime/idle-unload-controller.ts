@@ -80,6 +80,8 @@ export class IdleUnloadController {
     return this.#armedAtMs === null ? null : this.#armedAtMs + this.#idleTimeoutMs;
   }
 
+  /** The configured countdown length — exposed so the UI can render both "N秒後にunload" and the
+   * total window, and so the IPC layer can report it without re-knowing the default. */
   get idleTimeoutMs(): number {
     return this.#idleTimeoutMs;
   }

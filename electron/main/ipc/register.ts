@@ -44,7 +44,7 @@ import type { OverlayAssetService } from "../services/overlay-assets/overlay-ass
 import type { OverlayAssetUrlResolver } from "../services/overlay-assets/overlay-asset-url-resolver";
 
 type WindowController = ReturnType<typeof import("../windows").createWindowController>;
-type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; modelManagerSnapshots?: ModelManagerSnapshotService; localLlmRuntime?: LocalLlmService; emitToConsole?: (type: string, payload: unknown) => void; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
+type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; modelManagerSnapshots?: ModelManagerSnapshotService; localLlmRuntime?: LocalLlmService; localLlmIdleCountdown?: { deadlineMs: number | null; idleTimeoutMs: number; touch(): void }; emitToConsole?: (type: string, payload: unknown) => void; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
 type Handler<T> = (event: IpcMainInvokeEvent, input: unknown) => Promise<T> | T;
 
 function parseAiMessages(value: unknown): AiMessage[] {
@@ -346,7 +346,24 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
     // to re-enter from a renderer refetch.
     return runtime.initialize().then(() => runtime.getCapabilities());
   }, options);
-  register(CHANNELS.LOCAL_LLM_RUNTIME_STATE, (event, input) => { expectNoInput(input); return requireRuntime().getState(); }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_STATE, (event, input) => {
+    expectNoInput(input);
+    const state = requireRuntime().getState();
+    // #49 idle countdown: the countdown is owned by the wiring layer's IdleUnloadController, not
+    // the service — merge it into the state response as an additive field so the runtime view can
+    // render "あとN秒でunload" without a second round-trip. `deadlineMs: null` = countdown not armed.
+    const idle = options.localLlmIdleCountdown;
+    return { ...state, idle: idle ? { timeoutMs: idle.idleTimeoutMs, deadlineMs: idle.deadlineMs } : null };
+  }, options);
+  // "keep loaded" — resets the countdown (touch). Returns the fresh deadline so the renderer can
+  // update immediately instead of waiting for the next refresh.
+  register(CHANNELS.LOCAL_LLM_RUNTIME_KEEP_LOADED, (event, input) => {
+    expectNoInput(input);
+    const idle = options.localLlmIdleCountdown;
+    if (!idle) throw new PublicIpcError("UNAVAILABLE", "idle unload countdown is not available");
+    idle.touch();
+    return { deadlineMs: idle.deadlineMs };
+  }, options);
   register(CHANNELS.LOCAL_LLM_RUNTIME_LOAD, async (event, input) => {
     const runtime = requireRuntime();
     try {
