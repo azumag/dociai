@@ -9,11 +9,15 @@ import { createModelManagerController } from "./model-manager-controller.js";
 import { renderOverviewView } from "./views/overview.js";
 import { renderCatalogView } from "./views/catalog.js";
 import { renderInstalledView } from "./views/installed.js";
+import { renderRuntimeView } from "./views/runtime.js";
+import { createRuntimeController } from "./runtime-controller.js";
+import { createTestConsole } from "./views/test-console.js";
 
 const ROUTE_LABELS = Object.freeze({
   overview: "概要",
   catalog: "カタログ",
   installed: "導入済み",
+  runtime: "ランタイム",
 });
 
 export class ModelManagerApp {
@@ -28,6 +32,16 @@ export class ModelManagerApp {
     this.unsubscribeStore = null;
     this.contentRoot = null;
     this.tabButtons = {};
+    this.runtimeState = null;
+    this.runtimeControllerBridge = bridge;
+    this.testConsole = null;
+    this.runtimeController = createRuntimeController({
+      bridge,
+      onChange: (runtimeState) => {
+        this.runtimeState = runtimeState;
+        if (this.root?.open) this.#render(this.controller.store.getState());
+      },
+    });
     if (!root || !document?.createElement) return;
     this.#build();
   }
@@ -129,7 +143,26 @@ export class ModelManagerApp {
     const viewProps = { state, actions: this.controller.actions };
     if (state.view.route === "catalog") this.contentRoot.appendChild(renderCatalogView(viewProps));
     else if (state.view.route === "installed") this.contentRoot.appendChild(renderInstalledView(viewProps));
-    else this.contentRoot.appendChild(renderOverviewView(viewProps));
+    else if (state.view.route === "runtime") {
+      const installedModels = state.sync.models
+        .filter((row) => row.installed)
+        .map((row) => ({ id: row.id, displayName: row.installed.displayName }));
+      this.contentRoot.appendChild(renderRuntimeView({
+        runtimeState: this.runtimeState ?? { status: "unknown", actionInFlight: false },
+        installedModels,
+        actions: {
+          loadModel: (modelId) => this.runtimeController.loadModel(modelId),
+          unloadModel: () => this.runtimeController.unloadModel(),
+          cancelGeneration: (requestId) => this.runtimeController.cancelGeneration(requestId),
+          refresh: () => this.runtimeController.refresh(),
+        },
+      }));
+      // sandbox test console — model が load されている時だけ有効。test 出力は本番経路へ
+      // 流さない (test-console.js の header 参照)。
+      if (!this.testConsole) this.testConsole = createTestConsole({ bridge: this.runtimeControllerBridge ?? globalThis.dociai });
+      const residentModelId = this.runtimeState?.detail?.status === "ready" || this.runtimeState?.detail?.status === "generating" ? this.runtimeState.detail.model.modelId : null;
+      this.contentRoot.appendChild(this.testConsole.render({ modelId: residentModelId }));
+    } else this.contentRoot.appendChild(renderOverviewView(viewProps));
 
     if (state.sync.at) {
       const stamp = this.document.createElement("p");
@@ -166,10 +199,13 @@ export class ModelManagerApp {
     // start() が subscribe と fetch を両方やり直す (issue: "window再表示時にMainの最新stateへ
     // 同期する")。初回 open でも同じ経路。
     void this.controller.start();
+    this.runtimeController.start();
   }
 
   close() {
     this.controller.dispose();
+    this.runtimeController.dispose();
+    this.testConsole?.dispose();
     if (this.root?.open) this.root.close();
   }
 }
