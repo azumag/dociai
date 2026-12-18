@@ -14,6 +14,7 @@ import { createRuntimeController } from "./runtime-controller.js";
 import { createTestConsole } from "./views/test-console.js";
 import { createRemoveModelDialog } from "./dialogs/remove-model-dialog.js";
 import { createRepairPreviewDialog } from "./dialogs/repair-preview-dialog.js";
+import { createFirstRunWizard } from "./wizard/first-run-wizard.js";
 
 const ROUTE_LABELS = Object.freeze({
   overview: "概要",
@@ -191,7 +192,28 @@ export class ModelManagerApp {
       if (!this.testConsole) this.testConsole = createTestConsole({ bridge: this.runtimeControllerBridge ?? globalThis.dociai });
       const residentModelId = this.runtimeState?.detail?.status === "ready" || this.runtimeState?.detail?.status === "generating" ? this.runtimeState.detail.model.modelId : null;
       this.contentRoot.appendChild(this.testConsole.render({ modelId: residentModelId }));
-    } else this.contentRoot.appendChild(renderOverviewView(viewProps));
+    } else {
+      this.contentRoot.appendChild(renderOverviewView(viewProps));
+      // #81: 初回導入 wizard の entry — overview から起動する。追加導入にも使えるため
+      // 常に出す。wizard は shell 直下に mount し、snapshot event の再描画で消えない
+      // ようにする (download 進行中の中断を防ぐ)。
+      const wizardButton = this.document.createElement("button");
+      wizardButton.type = "button";
+      wizardButton.textContent = "初回導入 wizard";
+      wizardButton.addEventListener("click", () => this.openWizard());
+      this.contentRoot.appendChild(wizardButton);
+    }
+
+    // wizard の download 進捗は snapshot republish で再同期する (#81: window close
+    // しても job は継続し、再表示で最新状態へ同期する)。
+    if (this.wizard) {
+      this.wizard.onSnapshot({
+        models: state.sync.models,
+        jobs: state.sync.jobs,
+        hardware: state.sync.hardware,
+        runtime: state.sync.runtime,
+      });
+    }
 
     if (state.sync.at) {
       const stamp = this.document.createElement("p");
@@ -231,10 +253,65 @@ export class ModelManagerApp {
     this.runtimeController.start();
   }
 
+  openWizard() {
+    if (this.wizard) return;
+    // restore snapshot は localStorage — 利用できない環境では in-memory のみになる
+    // (無理に永続化しない: 壊れた snapshot を残す方が害になる)。
+    let restore = null;
+    try {
+      const raw = globalThis.localStorage?.getItem("modelManagerWizard");
+      if (raw) restore = JSON.parse(raw);
+    } catch { restore = null; }
+    this.wizard = createFirstRunWizard({
+      bridge: this.runtimeControllerBridge,
+      document: this.document,
+      restore,
+      onSnapshotChange: (snap) => {
+        try { globalThis.localStorage?.setItem("modelManagerWizard", JSON.stringify(snap)); } catch { /* persistence best-effort */ }
+      },
+      onComplete: () => this.closeWizard(),
+    });
+    const holder = this.document.createElement("div");
+    holder.className = "wizard-overlay";
+    // wizard は shell 直下に mount する — contentRoot 配下だと snapshot event による
+    // 全再描画で download 進行中に破棄されてしまうため。
+    this.root.appendChild(holder);
+    this.wizardOverlayHolder = holder;
+    this.wizard.mount(holder);
+    // mount 直後に現在の snapshot を即時渡す — 次の publish を待つと hardware 等の
+    // snapshot 依存 step が空のまま表示される (実機検証で検出)。
+    const state = this.controller.store.getState();
+    this.wizard.onSnapshot({
+      models: state.sync.models,
+      jobs: state.sync.jobs,
+      hardware: state.sync.hardware,
+      runtime: state.sync.runtime,
+    });
+  }
+
+  closeWizard() {
+    if (!this.wizard) return;
+    this.wizard.dispose();
+    // overlay holder 自体も取り除く — dispose だけでは DOM 上に残り、見た目上 wizard が
+    // 閉じない (実機検証で検出された blocker)。
+    this.wizardOverlayHolder?.remove?.();
+    this.wizardOverlayHolder = null;
+    // completed/cancelled の snapshot は残さない — 次回起動は最初から。
+    try { globalThis.localStorage?.removeItem("modelManagerWizard"); } catch { /* best-effort */ }
+    this.wizard = null;
+  }
+
   close() {
     this.controller.dispose();
     this.runtimeController.dispose();
     this.testConsole?.dispose();
+    // close でも overlay holder を除去する — dispose だけだと無反応な表示残骸が残る
+    // (実機検証で検出)。wizard state snapshot は localStorage に残るので reopen で
+    // step と job が復元される (#81 の復元要件)。
+    this.wizard?.dispose();
+    this.wizardOverlayHolder?.remove?.();
+    this.wizardOverlayHolder = null;
+    this.wizard = null;
     this.removeModelDialog.close();
     this.repairDialog.close();
     if (this.root?.open) this.root.close();

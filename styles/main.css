@@ -2321,3 +2321,12 @@ body.obs.transparent { background: transparent; }
 @media (prefers-reduced-motion: reduce) {
   .model-manager-dialog *, .model-manager-dialog *::before, .model-manager-dialog *::after { transition: none !important; animation: none !important; }
 }
+
+/* #81 first-run wizard */
+.wizard-overlay { position: absolute; inset: 5% 8% auto; background: Canvas; border: 1px solid #888; border-radius: 6px; padding: 1rem; max-height: 85%; overflow-y: auto; z-index: 2; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
+.wizard-nav { display: flex; gap: 0.5rem; margin-top: 1rem; }
+.wizard-risk-warning { border: 1px solid #a60; padding: 0.5rem; border-radius: 4px; }
+@media (max-width: 420px) {
+  .wizard-overlay { inset: 2% 2% auto; }
+  .wizard-nav { flex-direction: column; }
+}
