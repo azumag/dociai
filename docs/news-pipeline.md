@@ -111,3 +111,47 @@ stage ごとの所要時間は `diagnostics.timingsMs` に記録されます（i
 - diagnostics export は URL/source/title/error code 中心で、API key/token/cookie を含まない
 - 外部 source へ配信コメントや画面 context は送信しない
 - 詳細は issue #186 の privacy/security review を参照
+
+## legacy 経路の deprecation (issue #194)
+
+### 現状の整理 (2026-12 時点)
+
+- runtime の v1 (pipeline化以前の NewsReader 直接経路) は撤去済み。`news.pipeline.version: 1`
+  を指定した旧 config は validation で warning を出し v2 として動作する (error にしないのは
+  「既存 news config を変更せず起動できる」要件を守るため)
+- `news.pipeline.enabled: false` は多段 pipeline 経路の明示的な opt-out (ニュース生成自体が
+  スキップされる)。v1 への rollback 経路ではない — v1 runtime は存在しない
+- stage の既定実装は依然として legacy adapter (`src/news/adapters/legacy-news-adapter.js`) へ
+  委譲する: acquire (`fetchAll`) / generate (`generate`) / deliver (`deliver`)。専用実装は
+  完成・テスト済みだが、coordinator 既定への昇格は行われていない
+  (`createNewsPromptGenerateStage` 等、stage 差し替えで個別に試すことは可能)
+
+### legacy 経路の削除条件
+
+legacy adapter の各関数は、対応する専用 stage 実装が coordinator の既定へ昇格し、かつ
+以下をすべて満たした時点で削除できる:
+
+1. **generate** (`adapter.generate`): `createNewsPromptGenerateStage` が既定になること。
+   前提は (a) mock connector の応答がニュース専用 prompt の構造化出力契約を通ること
+   (既に対応済み)、(b) characterization fixture の更新、(c) connector fallback chain の
+   動作確認。rollback は `news.pipeline` の config ではなく stage 差し替えの逆適用
+   (コードレベル) になる点に注意 — runtime flag による即時 rollback は現状できない
+2. **acquire** (`adapter.fetchAll`): feed 取得の専用実装が独立した場合。現状は legacy
+   fetchAll が事実上の正典実装であり、分離の必要性は低い (mock/RSS の2 source のみ)
+3. **deliver** (`adapter.deliver`): SpeechQueue 投入と attribution 構築が delivery 側
+   (`src/news/delivery/`) へ完全に移った場合。現状は queue congestion/duplicate 検査を
+   stage 側が持ち、投入自体は adapter 経由
+
+### deprecation 手順
+
+1. 対象 stage の専用実装を coordinator 既定へ昇格する PR を出す (fixture 更新込み)
+2. 1 release 以上の運用期間を置き、品質 fixture と実運用の regression がないことを確認する
+3. legacy adapter の当該関数と、それを参照する stage の分岐を削除する PR を出す
+4. すべての関数が削除された時点で adapter 自体を撤去し、この節を更新する
+
+### rollback 戦略の注意点
+
+v1 runtime は既に存在しないため、「問題が起きたら v1 へ戻す」運用はできない。stage 昇格の
+rollback はコード revert で行う。段階導入の安全性は、(a) 品質 gate が配信前に劣化出力を
+止めること、(b) `news.pipeline.enabled: false` で pipeline 全体を停止できること、の2点で
+担保する設計。
