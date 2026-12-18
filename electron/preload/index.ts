@@ -148,6 +148,14 @@ const api: DociaiApi = {
     modelManager: {
       snapshot: () => invoke(CHANNELS.LOCAL_LLM_MODEL_MANAGER_SNAPSHOT),
     },
+    runtime: {
+      capabilities: () => invoke(CHANNELS.LOCAL_LLM_RUNTIME_CAPABILITIES),
+      state: () => invoke(CHANNELS.LOCAL_LLM_RUNTIME_STATE),
+      load: (input) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_LOAD, input),
+      unload: (input) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_UNLOAD, input),
+      generate: (input) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_GENERATE, input),
+      cancel: (requestId) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_CANCEL, requestId),
+    },
   },
   translation: {
     translate: (input) => invoke(CHANNELS.TRANSLATION_TRANSLATE, input),

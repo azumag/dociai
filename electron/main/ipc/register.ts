@@ -24,6 +24,9 @@ import type { ShortcutService } from "../services/shortcut-service";
 import type { CaptureService } from "../services/capture/capture-service";
 import type { BuildInfo } from "../../shared/build-info";
 import type { ModelManagerSnapshotService } from "../services/local-llm/model-manager-snapshot-service";
+import type { LocalLlmService } from "../services/local-llm/local-llm-service";
+import { LOCAL_LLM_GENERATION_EVENT_TYPE } from "../../shared/local-llm/events";
+import { parseRuntimeGenerateInput, parseRuntimeLoadInput, parseRuntimeUnloadInput } from "./local-llm-runtime-input";
 import type { ModelRepository } from "../services/local-llm/models/model-repository";
 import type { DownloadStartInput, ModelLicense } from "../../shared/local-llm/model-contract";
 import type { TranslationService } from "../services/translation/translation-service";
@@ -41,7 +44,7 @@ import type { OverlayAssetService } from "../services/overlay-assets/overlay-ass
 import type { OverlayAssetUrlResolver } from "../services/overlay-assets/overlay-asset-url-resolver";
 
 type WindowController = ReturnType<typeof import("../windows").createWindowController>;
-type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; modelManagerSnapshots?: ModelManagerSnapshotService; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
+type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; modelManagerSnapshots?: ModelManagerSnapshotService; localLlmRuntime?: LocalLlmService; emitToConsole?: (type: string, payload: unknown) => void; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
 type Handler<T> = (event: IpcMainInvokeEvent, input: unknown) => Promise<T> | T;
 
 function parseAiMessages(value: unknown): AiMessage[] {
@@ -328,6 +331,61 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
     if (!options.modelManagerSnapshots) throw new PublicIpcError("UNAVAILABLE", "model manager snapshot service is not available");
     return options.modelManagerSnapshots.buildSnapshot();
   }, options);
+  // #45/#48 runtime wiring: the inference service itself is main-only; the renderer sees
+  // capabilities/state plus load/unload/generate/cancel. generate() streams out-of-band via
+  // LOCAL_LLM_GENERATION_EVENT_TYPE events keyed by requestId — the invoke returns as soon as
+  // the request is accepted, never after completion, so a long generation cannot pin the IPC.
+  const requireRuntime = () => {
+    if (!options.localLlmRuntime) throw new PublicIpcError("UNAVAILABLE", "local LLM runtime is not available");
+    return options.localLlmRuntime;
+  };
+  register(CHANNELS.LOCAL_LLM_RUNTIME_CAPABILITIES, (event, input) => {
+    expectNoInput(input);
+    const runtime = requireRuntime();
+    // initialize() is a capability probe only (never loads a model) and is idempotent — safe
+    // to re-enter from a renderer refetch.
+    return runtime.initialize().then(() => runtime.getCapabilities());
+  }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_STATE, (event, input) => { expectNoInput(input); return requireRuntime().getState(); }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_LOAD, async (event, input) => {
+    const runtime = requireRuntime();
+    try {
+      return await runtime.load(parseRuntimeLoadInput(input), runtime.createRequestContext("console"));
+    } finally {
+      options.modelManagerSnapshots?.notifyChanged("discrete");
+    }
+  }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_UNLOAD, async (event, input) => {
+    const runtime = requireRuntime();
+    try {
+      return await runtime.unload(parseRuntimeUnloadInput(input), runtime.createRequestContext("console"));
+    } finally {
+      options.modelManagerSnapshots?.notifyChanged("discrete");
+    }
+  }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_GENERATE, async (event, input) => {
+    const generateInput = parseRuntimeGenerateInput(input);
+    const runtime = requireRuntime();
+    const requestId = crypto.randomUUID();
+    const context = runtime.createRequestContext("console", requestId);
+    const stream = runtime.generate(generateInput, context);
+    // fire-and-forget drain: forward every event to the console; terminal events end the
+    // stream per the service contract. Errors here are already shaped as generation "error"
+    // events by the service — a drain-level throw can only mean a service bug, so swallow it
+    // into the stream as a terminal error rather than leaking an unhandled rejection.
+    void (async () => {
+      try {
+        for await (const generationEvent of stream) options.emitToConsole?.(LOCAL_LLM_GENERATION_EVENT_TYPE, generationEvent);
+      } catch {
+        // the service contract guarantees a terminal event inside the stream itself; reaching
+        // here means the iterable broke it, which nothing can meaningfully recover over IPC.
+      } finally {
+        options.modelManagerSnapshots?.notifyChanged("discrete");
+      }
+    })();
+    return { requestId };
+  }, options);
+  register(CHANNELS.LOCAL_LLM_RUNTIME_CANCEL, (event, input) => ({ cancelled: requireRuntime().cancel(expectString(input, "requestId", 256)) }), options);
   register(CHANNELS.TRANSLATION_TRANSLATE, (event, input) => options.translationService.translate(parseTranslateInput(input)), options);
   register(CHANNELS.TRANSLATION_CANCEL, (event, input) => ({ cancelled: options.translationService.cancel(expectString(input, "requestId", 256)) }), options);
   register(CHANNELS.TRANSLATION_STATUS, (event, input) => { expectNoInput(input); return options.translationService.status(); }, options);

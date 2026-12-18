@@ -6,6 +6,7 @@ import type { ArticleFetchInput, ArticleFetchResponse } from "./services/news-so
 import type { NewsSearchInput, NewsSearchResponse, WikipediaSearchInput, WikipediaSearchResponse } from "./services/news-research-contract";
 import type { TopicCompleteInput, TopicFetchInput, TopicFetchResponse } from "./services/topic-contract";
 import type { CatalogListResult, DownloadJobRecord, DownloadStartInput, ImportBeginResult, ImportCommitResult, InstalledListResult, InstalledModelEntry, QuarantineListResult, RemovalApplyInput, RemovalApplyResult, RemovalPreviewResult, RepairApplyResult, RepairScanResult} from "./local-llm/model-contract";
+import type { GenerateInput, LoadedModelSummary, LoadModelInput, LocalLlmCapabilities, LocalLlmState } from "./local-llm/contract";
 import type { ModelManagerSnapshot } from "./local-llm/model-manager-contract";
 import type { TranslateInput, TranslateResult, TranslationStatus, NativeRuntimeProbeResult, TranslationWorkerProbeResult } from "./services/translation-contract";
 import type { InstalledTranslationModel, TranslationModelStatus } from "./services/translation-model-contract";
@@ -152,6 +153,16 @@ export type DociaiApi = {
     };
     modelManager: {
       snapshot(): Promise<Result<ModelManagerSnapshot>>;
+    };
+    runtime: {
+      capabilities(): Promise<Result<LocalLlmCapabilities>>;
+      state(): Promise<Result<LocalLlmState>>;
+      load(input: LoadModelInput): Promise<Result<LoadedModelSummary>>;
+      unload(input?: { force?: boolean }): Promise<Result<void>>;
+      /** 開始だけを行い { requestId } を返す。token/done/cancelled/error は
+       * "localLlm:runtime:generation" event として stream される (at-most-one terminal)。 */
+      generate(input: GenerateInput): Promise<Result<{ requestId: string }>>;
+      cancel(requestId: string): Promise<Result<{ cancelled: boolean }>>;
     };
   };
   translation: {

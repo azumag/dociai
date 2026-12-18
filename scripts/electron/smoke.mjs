@@ -175,13 +175,28 @@ try {
   assert.deepEqual(localLlmChecks.missing.value, { model: null });
   assert.deepEqual(localLlmChecks.cancel, { ok: true, value: { cancelled: false } });
   // #80: the Model Manager snapshot must assemble end-to-end through real IPC in the packaged
-  // runtime — catalog rows joined with hardware and a (not-yet-wired) unavailable runtime.
+  // runtime — catalog rows joined with hardware and the live runtime summary.
   const managerSnapshot = await consolePage.evaluate(() => window.dociai.localLlm.modelManager.snapshot());
   assert.equal(managerSnapshot.ok, true, JSON.stringify(managerSnapshot).slice(0, 600));
   assert.equal(managerSnapshot.value.schemaVersion, 1);
   assert.ok(Array.isArray(managerSnapshot.value.models) && managerSnapshot.value.models.length >= 2);
-  assert.equal(managerSnapshot.value.runtime.available, false);
   assert.equal(typeof managerSnapshot.value.generation, "number");
+  // #45 runtime wiring: capabilities/state are reachable over IPC and the snapshot's runtime
+  // summary agrees with them. Whether the native backend itself is available is
+  // environment-dependent (CI has no GPU and may lack the prebuilt binary), so the assertion
+  // pins the CONTRACT (the two surfaces agree), not a specific availability answer.
+  const runtimeChecks = await consolePage.evaluate(async () => ({
+    capabilities: await window.dociai.localLlm.runtime.capabilities(),
+    state: await window.dociai.localLlm.runtime.state(),
+    unloadInvalid: await window.dociai.localLlm.runtime.unload({ force: "yes" }),
+  }));
+  assert.equal(runtimeChecks.capabilities.ok, true, JSON.stringify(runtimeChecks.capabilities).slice(0, 400));
+  assert.equal(typeof runtimeChecks.capabilities.value.platform, "string");
+  assert.equal(runtimeChecks.state.ok, true, JSON.stringify(runtimeChecks.state));
+  assert.equal(typeof runtimeChecks.state.value.status, "string");
+  assert.equal(managerSnapshot.value.runtime.available, runtimeChecks.capabilities.value.available, "snapshot runtime summary must agree with the capabilities probe");
+  assert.equal(runtimeChecks.unloadInvalid.ok, false);
+  assert.equal(runtimeChecks.unloadInvalid.error.code, "INVALID_INPUT");
   assert.ok(managerSnapshot.value.models.every((row) => !JSON.stringify(row).includes(userDataDir)), "snapshot must not leak absolute paths");
   const overlayAssetChecks = await consolePage.evaluate(async () => ({
     list: await window.dociai.overlayAssets.list(),
