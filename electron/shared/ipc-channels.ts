@@ -68,6 +68,7 @@ export const CHANNELS = Object.freeze({
   LOCAL_LLM_QUARANTINE_LIST: "local-llm:quarantine:list",
   LOCAL_LLM_QUARANTINE_RESTORE: "local-llm:quarantine:restore",
   LOCAL_LLM_QUARANTINE_PURGE: "local-llm:quarantine:purge",
+  LOCAL_LLM_MODEL_MANAGER_SNAPSHOT: "local-llm:model-manager:snapshot",
   TRANSLATION_TRANSLATE: "translation:translate",
   TRANSLATION_CANCEL: "translation:cancel",
   TRANSLATION_STATUS: "translation:status",

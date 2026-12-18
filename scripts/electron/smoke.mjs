@@ -174,6 +174,15 @@ try {
   assert.equal(localLlmChecks.missing.ok, true, JSON.stringify(localLlmChecks.missing));
   assert.deepEqual(localLlmChecks.missing.value, { model: null });
   assert.deepEqual(localLlmChecks.cancel, { ok: true, value: { cancelled: false } });
+  // #80: the Model Manager snapshot must assemble end-to-end through real IPC in the packaged
+  // runtime — catalog rows joined with hardware and a (not-yet-wired) unavailable runtime.
+  const managerSnapshot = await consolePage.evaluate(() => window.dociai.localLlm.modelManager.snapshot());
+  assert.equal(managerSnapshot.ok, true, JSON.stringify(managerSnapshot).slice(0, 600));
+  assert.equal(managerSnapshot.value.schemaVersion, 1);
+  assert.ok(Array.isArray(managerSnapshot.value.models) && managerSnapshot.value.models.length >= 2);
+  assert.equal(managerSnapshot.value.runtime.available, false);
+  assert.equal(typeof managerSnapshot.value.generation, "number");
+  assert.ok(managerSnapshot.value.models.every((row) => !JSON.stringify(row).includes(userDataDir)), "snapshot must not leak absolute paths");
   const overlayAssetChecks = await consolePage.evaluate(async () => ({
     list: await window.dociai.overlayAssets.list(),
     invalidInspect: await window.dociai.overlayAssets.inspect({ assetId: "../../etc/passwd" }),

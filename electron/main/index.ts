@@ -24,6 +24,9 @@ import { ShortcutService } from "./services/shortcut-service";
 import { CaptureService } from "./services/capture/capture-service";
 import { installDisplayMediaHandler } from "./services/capture/display-media-handler";
 import { ModelRepository } from "./services/local-llm/models/model-repository";
+import { ModelManagerSnapshotService } from "./services/local-llm/model-manager-snapshot-service";
+import { NativeLoader } from "./services/local-llm/native-loader";
+import { HardwareProfileService, createNativeLoaderGpuProbe } from "./services/local-llm/planning/hardware-profile-service";
 import { TranslationService } from "./services/translation/translation-service";
 import { resolveTranslationWorkerPath } from "./services/translation/translation-runtime-client";
 import { TranslationModelRepository } from "./services/translation/translation-model-repository";
@@ -179,13 +182,28 @@ if (!hasLock) {
       catalogFile: path.join(appPath, "resources/catalog/local-models.json"),
       chooseFile: chooseGgufFile,
       secretStore,
-      emitDownloadProgress: (event) => controller?.emitToConsole("local-llm:download:progress", event),
+      emitDownloadProgress: (event) => {
+        controller?.emitToConsole("local-llm:download:progress", event);
+        modelManagerSnapshotService.notifyChanged("progress");
+      },
       // #77: removal preview scans the public config for connector/persona references to the
       // model id. Secrets never enter this scan — getPublic() is the same secret-free projection
       // the renderer receives. Runtime usage hooks stay unwired until #45's inference runtime is
       // integrated into the app lifecycle (the services treat their absence as "no runtime use").
       getPublicConfig: async () => (await configRepository.getPublic()).config as Record<string, unknown>,
     });
+    // #80: hardware probing for the Model Manager snapshot's per-model fit plans. The native
+    // probe degrades to "no GPU backend" when the addon/binary is absent (the common case until
+    // #48 wires the runtime), so this is safe to construct unconditionally.
+    const nativeLoader = new NativeLoader();
+    const hardwareProfileService = new HardwareProfileService({ probeGpu: createNativeLoaderGpuProbe(nativeLoader) });
+    const modelManagerSnapshotService = new ModelManagerSnapshotService({
+      modelRepository,
+      hardwareProfileService,
+      emit: (type, event) => controller?.emitToConsole(type, event),
+    });
+    modelRepository.onDidChange(() => modelManagerSnapshotService.notifyChanged("discrete"));
+
     // Reclassifies any download job an unclean shutdown left mid-flight into resumable/cleanup
     // candidates (#76) before any IPC request can observe a stale "downloading" job with no
     // active controller behind it.
@@ -307,7 +325,7 @@ if (!hasLock) {
       log: (message, fields) => console.error(`[dociai:twitch-composition] ${message}`, fields ?? {}),
     });
     await twitchComposition.initialize();
-    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
+    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, modelManagerSnapshots: modelManagerSnapshotService, translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
     app.once("before-quit", unregisterIpcHandlers);
     app.once("before-quit", () => aiService.dispose());
     app.once("before-quit", () => feedService.dispose());
