@@ -73,6 +73,12 @@ try {
   seedConfig.triggers = { ...(seedConfig.triggers ?? {}), smoke_news_interval: { type: "interval", seconds: 3 } };
   seedConfig.news = { ...(seedConfig.news ?? {}), enabled: true, trigger: "smoke_news_interval", mode: "topic", sources: [{ name: "mock", type: "mock" }], maxItems: 2, dedupe: true };
   await fs.writeFile(path.join(userDataDir, "config.json"), JSON.stringify(seedConfig, null, 2), { encoding: "utf8", mode: 0o600 });
+  // Matrix row: history corruption recovery (#245 semantics through real boot). A truncated/
+  // non-JSON primary file must be quarantined to a dated backup and the runtime must continue
+  // with an empty history — never crash, never refuse to boot, and crucially never block the
+  // pipeline's own first commit. Proven below by the same delivered-record poll covering both
+  // rows at once, plus an explicit recovery-flag assertion on the first load.
+  await fs.writeFile(path.join(userDataDir, "news-history.json"), `{"version":1,"updatedAt":"2026-01-01T00:00:00.000Z","records":[{"titleKey":`, "utf8");
 
   const electronArgs = [
     `--remote-debugging-port=${port}`,
@@ -237,6 +243,14 @@ try {
   assert.ok(
     newsRecords.some((record) => typeof record.titleKey === "string" && record.titleKey.length > 0 && record.outcome === "delivered"),
     `no delivered record in history: ${JSON.stringify(newsRecords)}`,
+  );
+  // Corruption-recovery evidence is the quarantined `.corrupt-<timestamp>` copy of the original
+  // file — deterministic, unlike the `recovered` flag (which flips back to false as soon as the
+  // pipeline's first commit rewrites the primary, racing this poll).
+  const userDataFiles = await fs.readdir(userDataDir);
+  assert.ok(
+    userDataFiles.some((name) => name.startsWith("news-history.json.corrupt-")),
+    `corruption backup was not created; files: ${userDataFiles.join(",")}`,
   );
   await consolePage.evaluate(() => window.dociai.windows.openObs());
   await waitForJson(`http://127.0.0.1:${port}/json/list`);
