@@ -99,10 +99,10 @@ function logEvent(message, level = "info") {
   appStore.dispatch({ type: "append-system-log", entry: { message: String(message), level, at: new Date().toISOString() } });
 }
 
-function appendReply({ persona, text = null, error = null, triggerId, newsTitle = null, topicTitle = null, contentLabel = null, contentTitle = null }) {
+function appendReply({ persona, text = null, error = null, triggerId, newsTitle = null, topicTitle = null, contentLabel = null, contentTitle = null, usage = null }) {
   const label = contentLabel ?? (newsTitle ? "news" : topicTitle ? "topic" : null);
   const title = contentTitle ?? newsTitle ?? topicTitle;
-  consoleView.appendReply({ personaName: persona.name, color: personaColor(persona.id), text, error, triggerId, contentLabel: label, contentTitle: title, time: hhmmss() });
+  consoleView.appendReply({ personaName: persona.name, color: personaColor(persona.id), text, error, triggerId, contentLabel: label, contentTitle: title, usage, time: hhmmss() });
 }
 
 function onSpeechUpdate(items, queue, generation) {
@@ -123,7 +123,7 @@ function handleResponseAction(action) {
   if (action.type === "response-started") { state.thinking.add(persona.id); renderTally(); renderPersonas(); }
   if (action.type === "response-debug") { state.lastDebug = { personaName: persona.name, debugText: action.debugText, at: new Date() }; renderDebug(); }
   if (action.type === "response-warning") logEvent(`「${persona.name}」: ${action.message}`, "warn");
-  if (action.type === "response-final") appendReply({ persona, text: action.text, triggerId: action.triggerId });
+  if (action.type === "response-final") appendReply({ persona, text: action.text, triggerId: action.triggerId, usage: action.usage ?? null });
   if (action.type === "response-error") appendReply({ persona, error: scrub(action.error.message), triggerId: action.triggerId });
   if (action.type === "response-finished" && appRuntime.isCurrent(action.generation)) { state.thinking.delete(persona.id); renderTally(); renderPersonas(); }
 }

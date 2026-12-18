@@ -87,7 +87,7 @@ export async function localGgufChat(
 
   try {
     let text = "";
-    let metrics: { promptTokens?: number; generatedTokens?: number } | null = null;
+    let metrics: { promptTokens?: number; generatedTokens?: number; tokensPerSecond?: number | null; backend?: string } | null = null;
     for await (const event of runtime.generate({
       modelId: config.model,
       messages: effectiveMessages.map((message) => ({ role: message.role, content: typeof message.content === "string" ? message.content : JSON.stringify(message.content) })),
@@ -108,8 +108,17 @@ export async function localGgufChat(
         throw new ServiceError("CANCELLED", "local generation was cancelled", { serviceId: config.id, retryable: false });
       }
     }
+    // #48 受入条件「tokens/sec、token数、モデル名、backendを診断で確認できる」— local の
+    // metrics は backend/tokensPerSecond まで持つので usage へそのまま載せる。remote provider
+    // との共通形 (prompt/completion/total) を崩さず、additive な optional field とする。
     const usage = metrics
-      ? { promptTokens: metrics.promptTokens ?? null, completionTokens: metrics.generatedTokens ?? null, totalTokens: (metrics.promptTokens ?? 0) + (metrics.generatedTokens ?? 0) }
+      ? {
+          promptTokens: metrics.promptTokens ?? null,
+          completionTokens: metrics.generatedTokens ?? null,
+          totalTokens: (metrics.promptTokens ?? 0) + (metrics.generatedTokens ?? 0),
+          tokensPerSecond: metrics.tokensPerSecond ?? null,
+          backend: metrics.backend ?? null,
+        }
       : null;
     return { text, usage, finishReason: "stop" };
   } finally {

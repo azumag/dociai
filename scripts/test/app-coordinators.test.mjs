@@ -164,3 +164,40 @@ test("ObsBridge replies to client snapshot requests and heartbeats", () => {
   assert.equal(bridge.receive(createEnvelope("heartbeat", { clientId: "obs-a" }, { serverInstanceId: "client" })), true);
   assert.equal(messages.at(-1).type, "heartbeat"); assert.equal(bridge.diagnostics().clients, 1);
 });
+
+test("ResponseCoordinator attaches usage metrics to response-final when the connector returns them (#48)", async () => {
+  const actions = [];
+  const persona = { id: "p", name: "P", connector: "c", voice: {} };
+  const usage = { promptTokens: 100, completionTokens: 20, totalTokens: 120, tokensPerSecond: 8.4, backend: "cpu" };
+  const coordinator = new ResponseCoordinator({
+    runtime,
+    getGeneration: () => 1,
+    getConnector: () => ({ chat: async () => ({ text: "hello", usage }) }),
+    personaRouter: { select: () => ({ selected: [persona], skipped: [] }), recordReply() {} },
+    contextBuilder: { build: () => ({ messages: [], debugText: "debug" }) },
+    speechQueue: { enqueue() {} },
+    dispatch: (action) => actions.push(action),
+    publish() {},
+  });
+  await coordinator.respond(persona);
+  const final = actions.find((action) => action.type === "response-final");
+  assert.deepEqual(final.usage, usage, "usage is carried on the final dispatch for diagnostics");
+});
+
+test("ResponseCoordinator response-final usage is null when the connector omits it", async () => {
+  const actions = [];
+  const persona = { id: "p", name: "P", connector: "c", voice: {} };
+  const coordinator = new ResponseCoordinator({
+    runtime,
+    getGeneration: () => 1,
+    getConnector: () => ({ chat: async () => ({ text: "hello" }) }),
+    personaRouter: { select: () => ({ selected: [persona], skipped: [] }), recordReply() {} },
+    contextBuilder: { build: () => ({ messages: [], debugText: "debug" }) },
+    speechQueue: { enqueue() {} },
+    dispatch: (action) => actions.push(action),
+    publish() {},
+  });
+  await coordinator.respond(persona);
+  const final = actions.find((action) => action.type === "response-final");
+  assert.equal(final.usage, null);
+});

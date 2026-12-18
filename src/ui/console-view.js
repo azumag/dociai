@@ -34,6 +34,22 @@ export class ConsoleView {
     body.className = "reply-text";
     body.textContent = model.error ? `応答失敗: ${model.error}` : model.text;
     li.append(head, body);
+    // #48: tokens/sec・token数・backend の診断表示。usage を返さない provider では
+    // 行自体を出さない (remote は totalTokens のみ、local は backend/tokensPerSecond まで出る)。
+    if (!model.error && model.usage) {
+      const parts = [];
+      // remote provider は snake_case (total_tokens)、local は camelCase (totalTokens) — 両方を受ける。
+      const totalTokens = model.usage.totalTokens ?? model.usage.total_tokens;
+      if (typeof totalTokens === "number" && totalTokens > 0) parts.push(`${totalTokens} tokens`);
+      if (typeof model.usage.tokensPerSecond === "number") parts.push(`${model.usage.tokensPerSecond.toFixed(1)} tok/s`);
+      if (model.usage.backend) parts.push(`backend: ${model.usage.backend}`);
+      if (parts.length) {
+        const metrics = this.document.createElement("div");
+        metrics.className = "reply-metrics";
+        metrics.textContent = parts.join(" · ");
+        li.append(metrics);
+      }
+    }
     const log = this.element("#reply-log");
     log.prepend(li);
     while (log.children.length > 80) log.lastChild.remove();

@@ -427,7 +427,7 @@ test("AiService local-gguf: drains generation events into chat() result with usa
     const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
     const result = await service.chat(input("local1"));
     assert.equal(result.text, "こんにちは");
-    assert.deepEqual(result.usage, { promptTokens: 5, completionTokens: 3, totalTokens: 8 });
+    assert.deepEqual(result.usage, { promptTokens: 5, completionTokens: 3, totalTokens: 8, tokensPerSecond: null, backend: null });
     assert.equal(result.finishReason, "stop");
     assert.equal(runtime.calls.load.length, 0, "resident model must not be re-loaded");
     assert.equal(runtime.calls.generate.length, 1);
@@ -544,5 +544,20 @@ test("AiService local-gguf: under-budget prompts pass through unmodified", async
     const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
     await service.chat({ connectorId: "local1", requestId: "local1-short", messages: [{ role: "user", content: "短いプロンプト" }], options: {} });
     assert.equal(runtime.calls.generate[0].input.messages[0].content, "短いプロンプト");
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: usage surfaces tokensPerSecond/backend when metrics carry them (#48 diagnostics)", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 4096 } },
+      events: [{ type: "done", text: "ok", metrics: { promptTokens: 5, generatedTokens: 3, tokensPerSecond: 12.5, backend: "metal" } }],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    const result = await service.chat(input("local1"));
+    assert.equal(result.usage.tokensPerSecond, 12.5);
+    assert.equal(result.usage.backend, "metal");
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
