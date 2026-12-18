@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { app, desktopCapturer, dialog, globalShortcut, nativeImage, protocol, safeStorage, session } from "electron";
+import { app, desktopCapturer, dialog, globalShortcut, nativeImage, powerMonitor, protocol, safeStorage, session } from "electron";
 import { ensureAppPaths, resolveAppPaths } from "./paths";
 import { createWindowController } from "./windows";
 import { ConfigRepository } from "./config/config-repository";
@@ -267,6 +267,18 @@ if (!hasLock) {
         return status === "generating" || status === "loading" || status === "unloading";
       },
       onEvent: () => modelManagerSnapshotService.notifyChanged("discrete"),
+    });
+    // powerMonitor 連携: スリープ経過時間を idle として数えない。suspend で countdown を停止し、
+    // resume 時は model がまだ resident な場合だけ arm し直す (controller の resume() は仕様上
+    // 再 arm しない — resident かどうかは配線側しか知り得ない)。あわせて hardware profile の
+    // 再取得 hook もここで繋ぐ (hardware-profile-service.ts の設計意図どおり)。
+    powerMonitor.on("suspend", () => idleUnloadController?.suspend());
+    powerMonitor.on("resume", () => {
+      if (!idleUnloadController) return;
+      idleUnloadController.resume();
+      const status = localLlmRuntime.getState().status;
+      if ((status === "ready" || status === "generating") && !idleUnloadController.isArmed) idleUnloadController.arm();
+      void hardwareProfileService.onSuspendResume().then(() => modelManagerSnapshotService.notifyChanged("discrete")).catch(() => {});
     });
     modelRepository.onDidChange(() => modelManagerSnapshotService.notifyChanged("discrete"));
 

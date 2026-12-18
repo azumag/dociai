@@ -201,3 +201,57 @@ test("wiring: deadlineMs/idleTimeoutMs exposure matches arm state (IPC/snapshot 
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+test("wiring: suspend stops the countdown and resume re-arms only when a model is still resident", async () => {
+  // index.ts の powerMonitor wiring と同じロジック:
+  //   suspend → controller.suspend()
+  //   resume  → controller.resume() + (ready|generating かつ未 arm なら arm())
+  // スリープ中の経過時間が idle としてカウントされないことを fake clock で固定する。
+  const { modules, directory } = await loadController();
+  try {
+    const { clock, advance } = makeFakeClock();
+    let unloadCalls = 0;
+    let runtimeStatus = "ready";
+    const controller = new modules.IdleUnloadController({
+      clock,
+      idleTimeoutMs: 60_000,
+      onIdleUnload: () => { unloadCalls += 1; },
+      isBusy: () => runtimeStatus === "generating" || runtimeStatus === "loading" || runtimeStatus === "unloading",
+    });
+    const onSuspend = () => controller.suspend();
+    const onResume = () => {
+      controller.resume();
+      if ((runtimeStatus === "ready" || runtimeStatus === "generating") && !controller.isArmed) controller.arm();
+    };
+
+    wireStateChange(controller, { status: "ready" });
+    advance(30_000); // 30s consumed of the 60s window
+    onSuspend();
+    advance(10 * 60_000); // machine asleep for 10 minutes — wall-clock must NOT count as idle
+    onResume();
+    assert.equal(unloadCalls, 0, "no fire across suspend/resume");
+    assert.equal(controller.isArmed, true, "re-armed on resume because still resident");
+    // suspend() は countdown を cancel する設計なので、resume 後の re-arm は残り時間ではなく
+    // fresh な full window から始まる (安全側: スリープ明けに即 unload されない)。
+    advance(59_000);
+    assert.equal(unloadCalls, 0);
+    advance(1_001);
+    assert.equal(unloadCalls, 1, "fires only after a fresh full window post-resume");
+
+    // resume with NO resident model must not re-arm
+    const controller2 = new modules.IdleUnloadController({
+      clock, idleTimeoutMs: 60_000, onIdleUnload: () => { unloadCalls += 1; }, isBusy: () => false,
+    });
+    wireStateChange(controller2, { status: "ready" });
+    controller2.suspend();
+    runtimeStatus = "idle"; // model was explicitly unloaded while suspended
+    controller2.resume();
+    const status = runtimeStatus;
+    if ((status === "ready" || status === "generating") && !controller2.isArmed) controller2.arm();
+    assert.equal(controller2.isArmed, false, "no re-arm when nothing is resident");
+    controller.stop();
+    controller2.stop();
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
