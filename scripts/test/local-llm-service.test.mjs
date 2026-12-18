@@ -1253,3 +1253,31 @@ test("onStateChange: a throwing listener does not corrupt the state machine", as
     await cleanup(directory);
   }
 });
+
+// --- #48: tokenize() (token budget foundation) ---
+
+test("LocalLlmService.tokenize(): null when no model resident, exact count once loaded, null again after unload", async () => {
+  const directory = await tempDir("dociai-local-llm-svc-tokenize-");
+  try {
+    const fake = createFakeLlamaModule();
+    const models = [await writeFixtureModel(directory, "fixture-model")];
+    const repository = createFakeModelRepository(models);
+    const { modules } = await loadModules();
+    const service = new modules.LocalLlmService({
+      modelRepository: repository,
+      nativeLoaderDeps: fakeNativeLoaderDeps(fake),
+    });
+    await service.initialize();
+    assert.equal(service.tokenize("hello"), null, "no resident model -> null (caller must fall back)");
+    await service.load({ modelId: "fixture-model" }, service.createRequestContext());
+    const tokens = service.tokenize("hello");
+    assert.equal(typeof tokens, "number", "resident model -> exact count");
+    assert.ok(tokens > 0);
+    assert.ok(service.tokenize("a much longer piece of text than before") > tokens, "longer text tokenizes to more tokens");
+    await service.unload({}, service.createRequestContext());
+    assert.equal(service.tokenize("hello"), null, "null again after unload");
+    await service.dispose();
+  } finally {
+    await cleanup(directory);
+  }
+});

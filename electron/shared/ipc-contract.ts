@@ -166,6 +166,9 @@ export type DociaiApi = {
       /** #49 idle countdown: "keep loaded" — resets the idle-unload countdown and returns the
        * fresh deadline (epoch ms), or null when the countdown is not armed. */
       keepLoaded(): Promise<Result<{ deadlineMs: number | null }>>;
+      /** #48 token budget: exact token count under the resident model's tokenizer.
+       * `tokens` is null when no model is resident — callers fall back to char approximation. */
+      tokenize(text: string): Promise<Result<{ tokens: number | null }>>;
     };
   };
   translation: {
