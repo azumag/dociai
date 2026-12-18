@@ -6,6 +6,7 @@ import type { ArticleFetchInput, ArticleFetchResponse } from "./services/news-so
 import type { NewsSearchInput, NewsSearchResponse, WikipediaSearchInput, WikipediaSearchResponse } from "./services/news-research-contract";
 import type { TopicCompleteInput, TopicFetchInput, TopicFetchResponse } from "./services/topic-contract";
 import type { CatalogListResult, DownloadJobRecord, DownloadStartInput, ImportBeginResult, ImportCommitResult, InstalledListResult, InstalledModelEntry, QuarantineListResult, RemovalApplyInput, RemovalApplyResult, RemovalPreviewResult, RepairApplyResult, RepairScanResult} from "./local-llm/model-contract";
+import type { ModelManagerSnapshot } from "./local-llm/model-manager-contract";
 import type { TranslateInput, TranslateResult, TranslationStatus, NativeRuntimeProbeResult, TranslationWorkerProbeResult } from "./services/translation-contract";
 import type { InstalledTranslationModel, TranslationModelStatus } from "./services/translation-model-contract";
 import type { CaptionStatus } from "./services/caption-contract";
@@ -148,6 +149,9 @@ export type DociaiApi = {
       list(): Promise<Result<QuarantineListResult>>;
       restore(quarantineId: string): Promise<Result<{ restored: true; restoredTo: string } | { restored: false; reason: string }>>;
       purge(quarantineId: string): Promise<Result<{ purged: boolean; reason?: string }>>;
+    };
+    modelManager: {
+      snapshot(): Promise<Result<ModelManagerSnapshot>>;
     };
   };
   translation: {

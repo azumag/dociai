@@ -9,6 +9,7 @@ import {
   SUPPORTED_CATALOG_SCHEMA_VERSIONS,
 } from "../../../../shared/local-llm/model-contract";
 import type {
+  CatalogGgufMetadata,
   CatalogModelEntry,
   ModelCapability,
   ModelCatalog,
@@ -71,6 +72,32 @@ function assertRecommendation(value: unknown, context: string): ModelRecommendat
   };
 }
 
+/** #80: optional pre-download fit metadata — see CatalogGgufMetadata in model-contract.ts.
+ * All four core numbers are required together (a partial snapshot would silently produce a wrong
+ * estimate, which is worse than no estimate); attentionHeadCountKv stays optional because MHA
+ * architectures genuinely omit it (fit-estimator.ts defaults it to attentionHeadCount). */
+function assertGgufMetadata(value: unknown, context: string): CatalogGgufMetadata {
+  if (!value || typeof value !== "object") throw invalid(`${context}.gguf must be an object`);
+  const record = value as Record<string, unknown>;
+  const trainContextSize = numberField(record, "trainContextSize", context);
+  const blockCount = numberField(record, "blockCount", context);
+  const embeddingLength = numberField(record, "embeddingLength", context);
+  const attentionHeadCount = numberField(record, "attentionHeadCount", context);
+  const attentionHeadCountKv = numberField(record, "attentionHeadCountKv", context);
+  for (const [key, n] of [["trainContextSize", trainContextSize], ["blockCount", blockCount], ["embeddingLength", embeddingLength], ["attentionHeadCount", attentionHeadCount]] as const) {
+    if (n === undefined) throw invalid(`${context}.gguf.${key} is required when gguf is present`);
+    if (!Number.isInteger(n) || n <= 0) throw invalid(`${context}.gguf.${key} must be a positive integer`);
+  }
+  if (attentionHeadCountKv !== undefined && (!Number.isInteger(attentionHeadCountKv) || attentionHeadCountKv <= 0)) throw invalid(`${context}.gguf.attentionHeadCountKv must be a positive integer`);
+  return {
+    trainContextSize: trainContextSize as number,
+    blockCount: blockCount as number,
+    embeddingLength: embeddingLength as number,
+    attentionHeadCount: attentionHeadCount as number,
+    ...(attentionHeadCountKv !== undefined ? { attentionHeadCountKv } : {}),
+  };
+}
+
 function assertModel(value: unknown, index: number, seenIds: Set<string>): CatalogModelEntry {
   const context = `models[${index}]`;
   if (!value || typeof value !== "object") throw invalid(`${context} must be an object`);
@@ -105,6 +132,7 @@ function assertModel(value: unknown, index: number, seenIds: Set<string>): Catal
     ...(model.recommendation !== undefined ? { recommendation: assertRecommendation(model.recommendation, context) } : {}),
     source,
     ...(typeof model.description === "string" ? { description: model.description } : {}),
+    ...(model.gguf !== undefined ? { gguf: assertGgufMetadata(model.gguf, context) } : {}),
   };
 }
 

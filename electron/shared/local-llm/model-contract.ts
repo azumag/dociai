@@ -24,6 +24,21 @@ export type ModelRecommendation = {
   note?: string;
 };
 
+/** GGUF architecture metadata snapshotted INTO the catalog entry, so #80's fit display can be
+ * computed for a model BEFORE it is downloaded (fit-estimator.ts needs these exact numbers and
+ * they cannot be read out of a file that does not exist locally yet). Verified against the real
+ * published GGUF headers — the values are deterministic per model revision; if the upstream
+ * publisher re-uploads a different architecture under the same file name the sha256 check at
+ * download time (#76) already fails closed, so a stale snapshot here can never produce a wrong
+ * install, only a wrong pre-download estimate. */
+export type CatalogGgufMetadata = {
+  trainContextSize: number;
+  blockCount: number;
+  embeddingLength: number;
+  attentionHeadCount: number;
+  attentionHeadCountKv?: number;
+};
+
 export type CatalogModelEntry = {
   id: string;
   name: string;
@@ -40,6 +55,9 @@ export type CatalogModelEntry = {
   recommendation?: ModelRecommendation;
   source: ModelCatalogSource;
   description?: string;
+  /** See CatalogGgufMetadata's doc — optional so catalog publishers may omit it (fit then shows
+   * as unknown pre-download instead of guessing). */
+  gguf?: CatalogGgufMetadata;
 };
 
 export type ModelCatalog = {

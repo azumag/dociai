@@ -145,6 +145,9 @@ const api: DociaiApi = {
       restore: (quarantineId) => invoke(CHANNELS.LOCAL_LLM_QUARANTINE_RESTORE, quarantineId),
       purge: (quarantineId) => invoke(CHANNELS.LOCAL_LLM_QUARANTINE_PURGE, quarantineId),
     },
+    modelManager: {
+      snapshot: () => invoke(CHANNELS.LOCAL_LLM_MODEL_MANAGER_SNAPSHOT),
+    },
   },
   translation: {
     translate: (input) => invoke(CHANNELS.TRANSLATION_TRANSLATE, input),

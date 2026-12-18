@@ -23,6 +23,7 @@ import type { TwitchChatService } from "../services/twitch/twitch-chat-service";
 import type { ShortcutService } from "../services/shortcut-service";
 import type { CaptureService } from "../services/capture/capture-service";
 import type { BuildInfo } from "../../shared/build-info";
+import type { ModelManagerSnapshotService } from "../services/local-llm/model-manager-snapshot-service";
 import type { ModelRepository } from "../services/local-llm/models/model-repository";
 import type { DownloadStartInput, ModelLicense } from "../../shared/local-llm/model-contract";
 import type { TranslationService } from "../services/translation/translation-service";
@@ -40,7 +41,7 @@ import type { OverlayAssetService } from "../services/overlay-assets/overlay-ass
 import type { OverlayAssetUrlResolver } from "../services/overlay-assets/overlay-asset-url-resolver";
 
 type WindowController = ReturnType<typeof import("../windows").createWindowController>;
-type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
+type RegisterOptions = { controller: WindowController; paths: AppPaths; configRepository: ConfigRepository; secretStore: SecretStore; aiService: AiService; feedService: FeedService; newsSourceService: NewsSourceService; newsSearchService: NewsSearchService; wikipediaService: WikipediaService; topicService: TopicService; speechService: SpeechBackendService; twitchService: TwitchChatService; twitchComposition: TwitchComposition; shortcutService: ShortcutService; captureService: CaptureService; modelRepository: ModelRepository; modelManagerSnapshots?: ModelManagerSnapshotService; translationService: TranslationService; translationModelRepository: TranslationModelRepository; captionSession: CaptionSession; overlayAssetService: OverlayAssetService | null; overlayAssetUrlResolver: OverlayAssetUrlResolver | null; streamEventBus: StreamEventBus; updateService: UpdateService; buildInfo: BuildInfo; devServerUrl?: string };
 type Handler<T> = (event: IpcMainInvokeEvent, input: unknown) => Promise<T> | T;
 
 function parseAiMessages(value: unknown): AiMessage[] {
@@ -322,6 +323,11 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
   register(CHANNELS.LOCAL_LLM_QUARANTINE_LIST, async (event, input) => { expectNoInput(input); return { entries: await options.modelRepository.listQuarantine() }; }, options);
   register(CHANNELS.LOCAL_LLM_QUARANTINE_RESTORE, (event, input) => options.modelRepository.restoreQuarantine(expectString(input, "quarantineId", 256)), options);
   register(CHANNELS.LOCAL_LLM_QUARANTINE_PURGE, (event, input) => options.modelRepository.purgeQuarantine(expectString(input, "quarantineId", 256)), options);
+  register(CHANNELS.LOCAL_LLM_MODEL_MANAGER_SNAPSHOT, async (event, input) => {
+    expectNoInput(input);
+    if (!options.modelManagerSnapshots) throw new PublicIpcError("UNAVAILABLE", "model manager snapshot service is not available");
+    return options.modelManagerSnapshots.buildSnapshot();
+  }, options);
   register(CHANNELS.TRANSLATION_TRANSLATE, (event, input) => options.translationService.translate(parseTranslateInput(input)), options);
   register(CHANNELS.TRANSLATION_CANCEL, (event, input) => ({ cancelled: options.translationService.cancel(expectString(input, "requestId", 256)) }), options);
   register(CHANNELS.TRANSLATION_STATUS, (event, input) => { expectNoInput(input); return options.translationService.status(); }, options);

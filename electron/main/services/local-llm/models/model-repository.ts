@@ -86,6 +86,30 @@ export class ModelRepository {
     });
   }
 
+  readonly #changeListeners = new Set<() => void>();
+
+  /** #80: mutation notification hook for the Model Manager snapshot publisher. Every facade
+   * method that can alter user-visible repository state (registry, jobs, quarantine) fires this
+   * after settling — including on failure, deliberately: a republish after a failed mutation is
+   * a harmless no-op diff, while conditional notification risks missing state the mutation DID
+   * partially change (e.g. a download job reclassified before erroring). Listeners must be
+   * sync/fire-and-forget; throwing inside one is swallowed so a broken subscriber can never
+   * break the mutation itself. */
+  onDidChange(listener: () => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => this.#changeListeners.delete(listener);
+  }
+
+  #notifyChange(): void {
+    for (const listener of this.#changeListeners) {
+      try {
+        listener();
+      } catch {
+        // subscriber errors must never propagate into repository mutations
+      }
+    }
+  }
+
   /** Startup housekeeping for #77: reclassify interrupted downloads (#76) AND purge quarantined
    * files whose retention has expired. Quarantine purge is retention-gated, never automatic for
    * anything still within the window — the operator always has the full retention period to
@@ -101,7 +125,7 @@ export class ModelRepository {
   }
 
   applyModelRemoval(input: RemovalApplyInput): Promise<RemovalApplyResult> {
-    return this.removal.applyRemoval(input);
+    return this.removal.applyRemoval(input).finally(() => this.#notifyChange());
   }
 
   scanRepair(options: { verifyHashes?: boolean } = {}): Promise<RepairScanResult> {
@@ -109,7 +133,7 @@ export class ModelRepository {
   }
 
   applyRepair(input: { confirmToken: string; issueIds: string[] }): Promise<RepairApplyResult | { error: string }> {
-    return this.repair.applyRepair(input);
+    return this.repair.applyRepair(input).finally(() => this.#notifyChange());
   }
 
   listQuarantine(): Promise<QuarantineEntry[]> {
@@ -117,11 +141,11 @@ export class ModelRepository {
   }
 
   restoreQuarantine(quarantineId: string) {
-    return this.quarantine.restore(quarantineId, this.#modelsDir);
+    return this.quarantine.restore(quarantineId, this.#modelsDir).finally(() => this.#notifyChange());
   }
 
   purgeQuarantine(quarantineId: string) {
-    return this.quarantine.purge(quarantineId);
+    return this.quarantine.purge(quarantineId).finally(() => this.#notifyChange());
   }
 
   /** Reclassifies any download job left mid-flight by an unclean shutdown into resumable/cleanup
@@ -155,9 +179,13 @@ export class ModelRepository {
   }
 
   async commitImport(token: string): Promise<ImportCommitResult> {
-    const result = await this.localImport.commitImport(token);
-    if (result.status !== "installed") return result;
-    return { status: "installed", model: await this.#enrichFromCatalog(result.model) };
+    try {
+      const result = await this.localImport.commitImport(token);
+      if (result.status !== "installed") return result;
+      return { status: "installed", model: await this.#enrichFromCatalog(result.model) };
+    } finally {
+      this.#notifyChange();
+    }
   }
 
   /** Best-effort: if the freshly-imported file's hash matches a bundled catalog entry, tag the
@@ -190,6 +218,14 @@ export class ModelRepository {
    * the bundled catalog (the same file listCatalog() reads) so the service itself never needs to
    * know about the catalog at all. */
   async startDownload(input: DownloadStartInput): Promise<DownloadJobRecord> {
+    try {
+      return await this.#startDownloadInner(input);
+    } finally {
+      this.#notifyChange();
+    }
+  }
+
+  async #startDownloadInner(input: DownloadStartInput): Promise<DownloadJobRecord> {
     if (!input.licenseAccepted) throw new ServiceError("BAD_REQUEST", "license must be accepted before starting a download", { serviceId: SERVICE_ID, retryable: false });
     if (input.kind === "catalog") {
       const { catalog } = await loadBundledCatalog(this.#catalogFile);
@@ -219,11 +255,11 @@ export class ModelRepository {
   }
 
   cancelDownload(jobId: string, deletePartial?: boolean): Promise<boolean> {
-    return this.downloads.cancel(jobId, deletePartial === undefined ? {} : { deletePartial });
+    return this.downloads.cancel(jobId, deletePartial === undefined ? {} : { deletePartial }).finally(() => this.#notifyChange());
   }
 
   retryDownload(jobId: string): Promise<DownloadJobRecord> {
-    return this.downloads.retry(jobId);
+    return this.downloads.retry(jobId).finally(() => this.#notifyChange());
   }
 
   listDownloads(): Promise<DownloadJobRecord[]> {
