@@ -153,12 +153,22 @@ export class ModelManagerApp {
         ...viewProps.actions,
         removeModel: async (modelId) => {
           const result = await this.removeModelDialog.open(modelId);
-          if (result.ok) this.root.appendChild(result.element);
+          if (result.ok) {
+            this.root.appendChild(result.element);
+            result.initialFocusElement?.focus?.();
+          }
         },
         repairScan: async () => {
           const result = await this.repairDialog.open();
-          if (result.ok) this.root.appendChild(result.element);
+          if (result.ok) {
+            this.root.appendChild(result.element);
+            result.initialFocusElement?.focus?.();
+          }
         },
+        // download job 操作は IPC を直接叩き、結果は repository の onDidChange → snapshot
+        // republish で画面へ反映される (楽観更新はしない — 失敗時の不整合を防ぐ)。
+        cancelDownload: (jobId) => { void this.runtimeControllerBridge?.localLlm?.download?.cancel({ jobId, deletePartial: false }); },
+        retryDownload: (jobId) => { void this.runtimeControllerBridge?.localLlm?.download?.retry(jobId); },
       };
       this.contentRoot.appendChild(renderInstalledView({ state, actions: dialogActions }));
     }

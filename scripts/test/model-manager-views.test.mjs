@@ -37,6 +37,14 @@ class FakeElement {
         if (!shouldHave && present) parts.splice(parts.indexOf(name), 1);
         element._className = parts.join(" ");
       },
+      add(...names) {
+        const parts = element._className.split(/\s+/).filter(Boolean);
+        for (const name of names) if (!parts.includes(name)) parts.push(name);
+        element._className = parts.join(" ");
+      },
+      remove(...names) {
+        element._className = element._className.split(/\s+/).filter((part) => part && !names.includes(part)).join(" ");
+      },
     };
   }
   set textContent(value) { this._text = value == null ? "" : String(value); this.children = []; }
@@ -273,4 +281,44 @@ test("filter bar dispatches setFilter on input/change", () => {
   const clear = view.findButtonByText("条件をクリア");
   clear.click();
   assert.deepEqual(actions.calls[1], ["clearFilters"]);
+});
+
+test("installed view: active job renders progressbar semantics, failed job shows retry action", () => {
+  const state = makeState({ models: [makeRow("alpha", { installState: "installed" })], route: "installed" });
+  state.sync.jobs = [
+    { id: "job-1", displayName: "Beta", fileName: "b.gguf", state: "downloading", bytesDownloaded: 250, expectedSizeBytes: 1000, createdAt: "" },
+    { id: "job-2", displayName: "Gamma", fileName: "g.gguf", state: "failed", bytesDownloaded: 0, expectedSizeBytes: 0, createdAt: "" },
+    { id: "job-3", displayName: "Delta", fileName: "d.gguf", state: "completed", bytesDownloaded: 1, expectedSizeBytes: 1, createdAt: "" },
+  ];
+  const actions = { ...makeActions(), retryDownload: (id) => actions.calls.push(["retryDownload", id]), cancelDownload: (id) => actions.calls.push(["cancelDownload", id]) };
+  const view = renderInstalledView({ state, actions });
+  const text = collectRenderedText(view);
+  assert.ok(text.includes("失敗"));
+  assert.ok(text.includes("完了"));
+  assert.ok(text.includes("25%"));
+  // progressbar semantics present with aria values
+  const stack = [...view.children];
+  let bar = null;
+  while (stack.length) {
+    const node = stack.shift();
+    if (node.getAttribute?.("role") === "progressbar") { bar = node; break; }
+    stack.push(...(node.children ?? []));
+  }
+  assert.ok(bar, "progressbar element present");
+  assert.equal(bar.getAttribute("aria-valuenow"), "25");
+  // retry action wired
+  const retry = view.findButtonByText("再試行");
+  retry.click();
+  assert.deepEqual(actions.calls.filter((c) => c[0] === "retryDownload"), [["retryDownload", "job-2"]]);
+  // cancel action wired for the active job
+  const cancel = view.findButtonByText("キャンセル");
+  cancel.click();
+  assert.deepEqual(actions.calls.filter((c) => c[0] === "cancelDownload"), [["cancelDownload", "job-1"]]);
+});
+
+test("installed view: indeterminate progress when total size is unknown", () => {
+  const state = makeState({ models: [], route: "installed" });
+  state.sync.jobs = [{ id: "job-9", displayName: "Unknown", fileName: "u.gguf", state: "downloading", bytesDownloaded: 100, expectedSizeBytes: 0, createdAt: "" }];
+  const view = renderInstalledView({ state, actions: makeActions() });
+  assert.ok(!collectRenderedText(view).includes("0%"), "indeterminate job must not render a fake percentage");
 });

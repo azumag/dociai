@@ -118,7 +118,10 @@ export function createRepairPreviewDialog({ bridge, document }) {
     async open() {
       const result = await bridge.localLlm.repair.scan();
       if (!result.ok) return { ok: false, error: result.error };
-      return { ok: true, element: renderPanel(result.value) };
+      const element = renderPanel(result.value);
+      // remove dialog と同じ規律: cancel/閉じるへ初期 focus (mount 後に呼び出し側が行う)。
+      const cancelButton = element.children.flatMap((child) => child.children ?? []).find((node) => node.tagName === "button" && (node.textContent === "キャンセル" || node.textContent === "閉じる")) ?? null;
+      return { ok: true, element, initialFocusElement: cancelButton };
     },
     close,
   };
