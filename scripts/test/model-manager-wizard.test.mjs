@@ -331,3 +331,29 @@ test("wizard: completed download advances to test step on next snapshot (not ins
   assert.equal(wizard.machine.step, "test", "machine advances on completion snapshot");
   assert.ok(collectText(container.children[0]).includes("動作 test"), "test step renders in the same pass");
 });
+
+test("wizard: download speed/ETA derived from snapshot deltas, absent on first sample", () => {
+  const wizard = createFirstRunWizard({ bridge: makeBridge(), document: globalThis.document });
+  wizard.machine.next(); wizard.machine.selectModel("good"); wizard.machine.next(); wizard.machine.next();
+  const container = new FakeElement("div");
+  container.replaceChildren(wizard.render({}));
+  wizard.mount(container);
+  const job = (bytes) => ({ id: "job-1", displayName: "Good", fileName: "g.gguf", state: "downloading", bytesDownloaded: bytes, expectedSizeBytes: 1000, createdAt: "", catalogModelId: "good", updatedAt: "" });
+  wizard.onSnapshot(makeSnapshot({ jobs: [job(100)] }));
+  assert.ok(!collectText(container.children[0]).includes("B/s"), "first sample has no speed estimate");
+  // simulate time passing by directly manipulating the sample — deterministic without clock injection
+  // (the implementation derives speed from consecutive snapshots; we emit a second snapshot)
+  const performanceNow = Date.now;
+  let fakeNow = performanceNow();
+  Date.now = () => fakeNow;
+  try {
+    wizard.onSnapshot(makeSnapshot({ jobs: [job(100)] }));
+    fakeNow += 2000;
+    wizard.onSnapshot(makeSnapshot({ jobs: [job(300)] }));
+    const text = collectText(container.children[0]);
+    assert.ok(text.includes("100 B/s"), `speed estimate appears after delta, got: ${text.split("\n").filter((l) => l.includes("B/s")).join("|")}`);
+    assert.ok(text.includes("残り約7秒"), "ETA shown for known total");
+  } finally {
+    Date.now = performanceNow;
+  }
+});

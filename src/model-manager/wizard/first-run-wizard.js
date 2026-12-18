@@ -32,6 +32,11 @@ const HF_TOKEN_SECRET_KEY = "local-llm.huggingface-token";
 export function createFirstRunWizard({ bridge, document, restore = null, onSnapshotChange = null, onComplete = null }) {
   const machine = createWizardStateMachine({ restore });
   let riskyConfirmed = false;
+  // 速度/ETA は snapshot job の bytesDownloaded の差分から推定する — job record には
+  // 速度が載らず、進捗 event の IPC 配線もないため (snapshot republish 間隔が天然の
+  // throttle になる)。clock は注入可能にして test を deterministic にする。
+  const progressSamples = new Map(); // jobId -> { bytes, atMs }
+  const clock = () => Date.now();
   let hfTokenSaved = null; // null=未確認 / true / false — secrets.status で初期化
   let hfTokenMessage = null;
   let disposed = false;
@@ -224,6 +229,28 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
     return root;
   }
 
+  function estimateSpeed(job) {
+    const nowMs = clock();
+    const prev = progressSamples.get(job.id);
+    progressSamples.set(job.id, { bytes: job.bytesDownloaded, atMs: nowMs });
+    if (!prev || nowMs <= prev.atMs || job.bytesDownloaded <= prev.bytes) return null;
+    const bytesPerSecond = (job.bytesDownloaded - prev.bytes) / ((nowMs - prev.atMs) / 1000);
+    const etaSeconds = job.expectedSizeBytes > 0 ? Math.max(0, Math.round((job.expectedSizeBytes - job.bytesDownloaded) / bytesPerSecond)) : null;
+    return { bytesPerSecond, etaSeconds };
+  }
+
+  function formatSpeed(bytesPerSecond) {
+    if (bytesPerSecond >= 1_000_000) return `${(bytesPerSecond / 1_000_000).toFixed(1)} MB/s`;
+    if (bytesPerSecond >= 1_000) return `${Math.round(bytesPerSecond / 1_000)} KB/s`;
+    return `${Math.round(bytesPerSecond)} B/s`;
+  }
+
+  function formatEta(seconds) {
+    if (seconds == null) return null;
+    if (seconds >= 60) return `残り約${Math.round(seconds / 60)}分`;
+    return `残り約${seconds}秒`;
+  }
+
   function renderDownload({ snapshot }) {
     const root = el("div");
     root.appendChild(el("h3", "download / install"));
@@ -243,6 +270,15 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
       const status = el("p", `${job.state}${percent != null ? ` (${percent}%)` : ""}`);
       status.setAttribute("role", "status");
       root.appendChild(status);
+      // 速度/ETA — 初回 sample では差分が取れないので出さない (偽の値を出さない)。
+      // active 状態の時だけ計算する。
+      if (["downloading", "verifying", "installing"].includes(job.state)) {
+        const speed = estimateSpeed(job);
+        if (speed && speed.bytesPerSecond > 0) {
+          const eta = formatEta(speed.etaSeconds);
+          root.appendChild(el("p", `${formatSpeed(speed.bytesPerSecond)}${eta ? ` / ${eta}` : ""}`));
+        }
+      }
       const bar = el("span");
       bar.className = indeterminate ? "job-progress indeterminate" : "job-progress";
       bar.setAttribute("role", "progressbar");
