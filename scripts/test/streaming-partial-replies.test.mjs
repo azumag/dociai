@@ -2,10 +2,11 @@
 // 確定/cancelで正しく settle されることの検証。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createConnector } from "../../src/connectors.js";
+import { createConnector, resetAiTokenSubscriptionForTest } from "../../src/connectors.js";
 import { ResponseCoordinator } from "../../src/app/response-coordinator.js";
 
 function withFakeDociai(fake, fn) {
+  resetAiTokenSubscriptionForTest();
   const previous = globalThis.dociai;
   globalThis.dociai = fake;
   return Promise.resolve().then(fn).finally(() => {
@@ -45,7 +46,9 @@ test("ElectronMainConnector forwards ai:token events for its own requestId to on
     const result = await connector.chat([{ role: "user", content: "x" }], { stream: true, onToken: (t) => received.push(t) });
     assert.equal(result.text, "done-text");
     assert.deepEqual(received, ["he", "llo"], "tokens delivered in order");
-    assert.equal(listeners.length, 0, "token subscription is cleaned up after completion");
+    // 購読は connector 一生涯に一度 (race fix) — unsubscribe ではなく requestId の
+    // map 削除で解放する。listener 本体は残るが遅延 token は振り分けられない。
+    assert.equal(listeners.length, 1, "persistent subscription stays (race fix)");
   });
 });
 
@@ -125,4 +128,40 @@ test("ResponseCoordinator token callbacks after abort are ignored", async () => 
   });
   await coordinator.respond(persona);
   assert.equal(actions.filter((a) => a.type === "response-partial").length, 0, "aborted requests never surface partials");
+});
+
+test("ElectronMainConnector: tokens arriving AFTER completion are dropped by requestId routing (race fix)", async () => {
+  const { bridge, listeners } = makeFakeBridge({ tokens: [] });
+  await withFakeDociai(bridge, async () => {
+    const connector = createConnector("c1", { provider: "openai" });
+    const received = [];
+    let capturedRequestId = null;
+    const originalChat = bridge.ai.chat;
+    bridge.ai.chat = async (input) => { capturedRequestId = input.requestId; return originalChat(input); };
+    await connector.chat([{ role: "user", content: "x" }], { stream: true, onToken: (t) => received.push(t) });
+    // 完了後に遅延 token が届いても map に requestId が残っていないため無視される
+    for (const listener of listeners) listener({ requestId: capturedRequestId, generation: 1, text: "late" });
+    assert.deepEqual(received, [], "post-completion tokens are ignored");
+  });
+});
+
+test("ElectronMainConnector: concurrent streaming chats route tokens to their own requestId", async () => {
+  const { bridge, listeners } = makeFakeBridge({ tokens: [] });
+  await withFakeDociai(bridge, async () => {
+    const connector = createConnector("c1", { provider: "openai" });
+    const receivedA = [], receivedB = [];
+    const ids = [];
+    const originalChat = bridge.ai.chat;
+    bridge.ai.chat = async (input) => { ids.push(input.requestId); return originalChat(input); };
+    const a = connector.chat([{ role: "user", content: "a" }], { stream: true, onToken: (t) => receivedA.push(t) });
+    const b = connector.chat([{ role: "user", content: "b" }], { stream: true, onToken: (t) => receivedB.push(t) });
+    // 両方 in-flight の間に各 requestId の token が届く
+    for (const listener of listeners) {
+      listener({ requestId: ids[0], generation: 1, text: "A" });
+      listener({ requestId: ids[1], generation: 1, text: "B" });
+    }
+    await Promise.all([a, b]);
+    assert.deepEqual(receivedA, ["A"]);
+    assert.deepEqual(receivedB, ["B"]);
+  });
 });
