@@ -113,7 +113,6 @@ if (!hasLock) {
     }
 
     controller = createWindowController({ appPath, preloadPath: path.join(appPath, "preload.cjs"), paths, devServerUrl, isPackaged: app.isPackaged });
-    const aiService = new AiService(configRepository, secretStore, fetch, (event) => controller?.emitToConsole("ai:token", event));
     const feedService = new FeedService(configRepository);
     const newsSourceService = new NewsSourceService(configRepository);
     const newsSearchService = new NewsSearchService();
@@ -208,6 +207,11 @@ if (!hasLock) {
       nativeLoader,
       emitLoadProgress: (event) => controller?.emitToConsole(LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE, event),
     });
+
+    // localLlmRuntime の後に配置する — local-gguf connector (issue #48) が chat 経路から
+    // runtime を使うため。AiService の利用箇所 (registerIpcHandlers/before-quit) はすべて
+    // ここより後段にある。
+    const aiService = new AiService(configRepository, secretStore, fetch, (event) => controller?.emitToConsole("ai:token", event), localLlmRuntime);
     const modelManagerSnapshotService = new ModelManagerSnapshotService({
       modelRepository,
       hardwareProfileService,

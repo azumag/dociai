@@ -220,9 +220,26 @@ class ElectronMainConnector {
 
 export function createConnector(id, cfg, { log = () => {} } = {}) {
   if (hasElectronAiService()) return new ElectronMainConnector(id, cfg);
+  // Browser (serve.py) では local-gguf は利用できない — ローカル runtime は Electron
+  // main process にしか存在しない。OpenAI互換へ誤って流すと意味不明な接続エラーに
+  // なるため、明示的に unavailable を返す connector へ落とす (issue #48)。
+  if (cfg.provider === "local-gguf") return new UnavailableConnector(id, cfg, "local-gguf connector は Electron 版でのみ利用できます");
   if (cfg.provider === "mock") return new MockConnector(id, cfg);
   if (cfg.provider === "minimax") return new MiniMaxConnector(id, cfg, { log });
   return new OpenAICompatibleConnector(id, cfg, { log });
+}
+
+// 実行環境で利用できない provider のための明示的な placeholder — エラーメッセージで
+// Electron 版を案内し、原因不明の network error に見せない。
+class UnavailableConnector {
+  constructor(id, cfg, reason) {
+    this.id = id;
+    this.provider = cfg.provider;
+    this.model = cfg.model;
+    this.reason = reason;
+  }
+  describe() { return { id: this.id, provider: this.provider, model: this.model, apiKeyMasked: null }; }
+  async chat() { throw new ConnectorError(`${this.id}: ${this.reason}`, { kind: "unavailable" }); }
 }
 
 // タイムアウトのみ即座に再試行する (issue #31)。認証/レート制限/不正リクエストは
