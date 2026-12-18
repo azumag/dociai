@@ -22,11 +22,13 @@ function createFilterBar({ filters, actions }) {
   text.placeholder = "名前・説明で絞り込み";
   text.value = filters.text;
   text.setAttribute("aria-label", "モデルを検索");
+  text.dataset.mmKey = "filter-text";
   text.addEventListener("input", () => actions.setFilter("text", text.value));
   bar.appendChild(text);
 
   const fit = document.createElement("select");
   fit.setAttribute("aria-label", "fitで絞り込み");
+  fit.dataset.mmKey = "filter-fit";
   for (const [value, label] of FIT_FILTER_OPTIONS) {
     const option = document.createElement("option");
     option.value = value;
@@ -39,6 +41,7 @@ function createFilterBar({ filters, actions }) {
 
   const size = document.createElement("select");
   size.setAttribute("aria-label", "サイズで絞り込み");
+  size.dataset.mmKey = "filter-size";
   const allOption = document.createElement("option");
   allOption.value = "all";
   allOption.textContent = "サイズ: すべて";
@@ -55,6 +58,7 @@ function createFilterBar({ filters, actions }) {
 
   const capability = document.createElement("select");
   capability.setAttribute("aria-label", "能力で絞り込み");
+  capability.dataset.mmKey = "filter-capability";
   const capAll = document.createElement("option");
   capAll.value = "all";
   capAll.textContent = "能力: すべて";
