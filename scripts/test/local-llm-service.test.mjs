@@ -201,6 +201,17 @@ function createFakeModelRepository(models) {
 // local-llm-state.ts
 // =============================================================================================
 
+// 固定 sleep ではなく状態の成立を poll する (#318)。CI 負荷下では setTimeout(10) 以内に
+// 状態遷移が完了しない/進みすぎる flake があったため、条件成立まで短間隔で待つ。
+async function waitForCondition(condition, { timeoutMs = 2000, intervalMs = 1 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  if (!(await condition())) throw new Error("waitForCondition: timed out");
+}
+
 test("local-llm-state: canTransitionLocalLlmState matches the issue's transition table exactly, including that only unavailable self-loops", async () => {
   const { modules } = await loadModules();
   const table = {
@@ -1025,13 +1036,18 @@ test("LocalLlmService.dispose(): racing an in-flight load() rejects load() with 
     let releaseLoad;
     const gate = new Promise((resolve) => { releaseLoad = resolve; });
     let modelDisposed = false;
-    const fake = createFakeLlamaModule({ behavior: { onLoadModel: async (options) => { await gate; modelDisposed = false; const model = { modelPath: options.modelPath, size: 1, trainContextSize: 128, tokenize: () => [1], async createContext() { return { contextSize: 128, getSequence: () => ({}), dispose: async () => {} }; }, async dispose() { modelDisposed = true; } }; return model; } } });
+    let loadEntered = false;
+    const fake = createFakeLlamaModule({ behavior: { onLoadModel: async (options) => { loadEntered = true; await gate; modelDisposed = false; const model = { modelPath: options.modelPath, size: 1, trainContextSize: 128, tokenize: () => [1], async createContext() { return { contextSize: 128, getSequence: () => ({}), dispose: async () => {} }; }, async dispose() { modelDisposed = true; } }; return model; } } });
     const service = new modules.LocalLlmService({ modelRepository: createFakeModelRepository([modelA]), nativeLoaderDeps: fakeNativeLoaderDeps(fake) });
     await service.initialize();
 
     const loadPromise = service.load({ modelId: "model-a" }, service.createRequestContext());
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(service.getState().status, "loading");
+    // この test の前提は「in-flight の native load との race」なので、status ではなく
+    // native load が実際に開始されたことを待つ (#318)。status は native call 開始前に
+    // "loading" へ遷移するため、status を待つと別の race window (native load 未開始での
+    // dispose) を踏んでしまい、固定 sleep でも CI 負荷次第でどちらの窓にも落ちうる flake
+    // となっていた。
+    await waitForCondition(() => loadEntered);
 
     await service.dispose();
     assert.equal(service.getState().status, "unavailable");
@@ -1042,8 +1058,8 @@ test("LocalLlmService.dispose(): racing an in-flight load() rejects load() with 
       assert.equal(error.code, "NATIVE_UNAVAILABLE");
       return true;
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(modelDisposed, true, "the model that finished loading after dispose() must still be disposed, not leaked");
+    // rejection の後で model の dispose は非同期に走るため、ここも poll する (#318)。
+    await waitForCondition(() => modelDisposed === true);
   } finally {
     await cleanup(directory);
   }
