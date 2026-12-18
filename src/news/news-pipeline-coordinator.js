@@ -74,10 +74,22 @@ export class NewsPipelineCoordinator {
     const diagnostics = emptyDiagnostics({ runId: context.requestId ?? null, mode: news.mode ?? "topic" });
     try {
       guardPipelineContext(context);
-      const items = await this.stages.acquire.run(null, context);
+      // issue #194 telemetry: stage ごとの所要時間を diagnostics.timingsMs へ記録する。
+      // performance budget (feed 1s/network 10s、research 30s/hard 60s) の実測基盤 —
+      // budget値そのものの強制はしない。記録のみで挙動は変えない。
+      const timeStage = async (name, task) => {
+        const startedAt = this.clock();
+        try {
+          return await task();
+        } finally {
+          const elapsed = Math.max(0, this.clock() - startedAt);
+          diagnostics.timingsMs[name] = (diagnostics.timingsMs[name] ?? 0) + elapsed;
+        }
+      };
+      const items = await timeStage("acquire", () => this.stages.acquire.run(null, context));
       diagnostics.candidateCounts.acquired = items.length;
 
-      const { picks, eligibleCount, stats: filterStats, keysByProcessingKey } = await this.stages.select.run({ items, generation: this.generation, maxItems: context.maxItems ?? news.maxItems ?? 3 }, context);
+      const { picks, eligibleCount, stats: filterStats, keysByProcessingKey } = await timeStage("select", () => this.stages.select.run({ items, generation: this.generation, maxItems: context.maxItems ?? news.maxItems ?? 3 }, context));
       diagnostics.candidateCounts.filtered = eligibleCount;
       diagnostics.candidateCounts.eligible = picks.length;
       diagnostics.filterStats = filterStats ?? null;
@@ -118,18 +130,18 @@ export class NewsPipelineCoordinator {
         this.lastRunResult.processed++;
         try {
           const requestId = `${context.requestId ?? "news"}:summary:${item.guid}`;
-          const research = await this.stages.research.run({ item, persona, modePolicy }, context);
-          let generated = await this.stages.generate.run({ item, persona, connector, research, modePolicy, requestId }, context);
+          const research = await timeStage("research", () => this.stages.research.run({ item, persona, modePolicy }, context));
+          let generated = await timeStage("generate", () => this.stages.generate.run({ item, persona, connector, research, modePolicy, requestId }, context));
           guardPipelineContext(context);
-          let quality = await this.stages.quality.run({ text: generated.text, item, modePolicy, research }, context);
+          let quality = await timeStage("quality", () => this.stages.quality.run({ text: generated.text, item, modePolicy, research }, context));
           let rewriteCount = 0;
           while (!quality.passed && rewriteCount < this.maxRewrites) {
             rewriteCount++;
             diagnostics.rewriteCount++;
             diagnostics.fallbackPath.push(`rewrite:${rewriteCount}`);
-            generated = await this.stages.generate.run({ item, persona, connector, research, modePolicy, requestId: `${requestId}:rewrite:${rewriteCount}`, feedback: quality.reasons }, context);
+            generated = await timeStage("generate", () => this.stages.generate.run({ item, persona, connector, research, modePolicy, requestId: `${requestId}:rewrite:${rewriteCount}`, feedback: quality.reasons }, context));
             guardPipelineContext(context);
-            quality = await this.stages.quality.run({ text: generated.text, item, modePolicy, research }, context);
+            quality = await timeStage("quality", () => this.stages.quality.run({ text: generated.text, item, modePolicy, research }, context));
           }
           if (!quality.passed) throw new PipelineStageError("ニュース品質検査に失敗しました", { stage: "quality", kind: "quality_failed" });
 
@@ -156,7 +168,7 @@ export class NewsPipelineCoordinator {
           // through an old, no-longer-current isCurrent(). The buffer instead fires ITS OWN
           // onDelivered (rebound to the current generation after each reload) with this payload.
           const deliveryPayload = { persona, item, text: spokenText, debugText: generated.debugText, titleSpoken: spokenTitle, attribution };
-          const deliverResult = await this.stages.deliver.run({ persona, item, text: spokenText, research, modePolicy, runId: context.requestId ?? null, onDelivered: () => this.onRead(deliveryPayload), deliveryPayload }, context);
+          const deliverResult = await timeStage("deliver", () => this.stages.deliver.run({ persona, item, text: spokenText, research, modePolicy, runId: context.requestId ?? null, onDelivered: () => this.onRead(deliveryPayload), deliveryPayload }, context));
           guardPipelineContext(context);
           // Neither deliver stage throws on a real-queue-capacity drop — the legacy stage
           // (createDeliverStage) returns { queued: { state: "dropped" } }, createNewsDeliveryStage

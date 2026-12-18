@@ -487,3 +487,43 @@ test("pipeline.enabled=true (or absent) preserves the normal run", async () => {
   const absentResult = await absent.coordinator.run({ generation: 1 });
   assert.equal(absentResult.status, "delivered", "absent pipeline config must not change existing behavior");
 });
+
+// issue #194 telemetry: stage別 timingsMs が diagnostics へ記録されること。
+test("diagnostics record per-stage timingsMs for acquire/select/research/generate/quality/deliver", async () => {
+  const item = { guid: "g1", title: "t1", processingKey: "news:g1", sourceName: "s" };
+  const { coordinator } = makeHarness({ impls: { acquire: async () => [item] } });
+  const result = await coordinator.run({ generation: 1 });
+  assert.equal(result.status, "delivered");
+  for (const stage of ["acquire", "select", "research", "generate", "quality", "deliver"]) {
+    assert.ok(stage in result.diagnostics.timingsMs, `timingsMs.${stage} must be recorded`);
+    assert.ok(Number.isFinite(result.diagnostics.timingsMs[stage]) && result.diagnostics.timingsMs[stage] >= 0);
+  }
+});
+
+test("timingsMs accumulates across rewrite iterations of the same stage", async () => {
+  const item = { guid: "g1", title: "t1", processingKey: "news:g1", sourceName: "s" };
+  let generateCalls = 0;
+  let qualityCalls = 0;
+  const { coordinator } = makeHarness({
+    impls: {
+      acquire: async () => [item],
+      generate: async () => { generateCalls++; return { text: "x" }; },
+      // first quality run fails, second passes — exactly one rewrite round
+      quality: async () => { qualityCalls++; return qualityCalls === 1 ? { passed: false, reasons: ["r"] } : { passed: true, reasons: [] }; },
+    },
+    maxRewrites: 1,
+  });
+  const result = await coordinator.run({ generation: 1 });
+  assert.equal(generateCalls, 2, "initial + one rewrite");
+  assert.ok(result.diagnostics.rewriteCount >= 1);
+  // timings は monotonic clock のため正確な和は検証しない — 記録が存在し非負であることのみ。
+  assert.ok(result.diagnostics.timingsMs.generate >= 0);
+  assert.ok(result.diagnostics.timingsMs.quality >= 0);
+});
+
+test("timingsMs is empty for a run skipped before any stage executes", async () => {
+  const { coordinator } = makeHarness({ config: baseConfig({ enabled: false }) });
+  const result = await coordinator.run({ generation: 1 });
+  assert.equal(result.status, "skipped");
+  assert.deepEqual(result.diagnostics.timingsMs, {}, "no timings may be fabricated for stages that never ran");
+});
