@@ -247,3 +247,43 @@ test("wizard: completion step offers connector/persona guidance", () => {
   assert.ok(text.includes("connector"));
   assert.ok(text.includes("persona"));
 });
+
+test("wizard: HF token section renders status and wires save/remove via secrets IPC", async () => {
+  const calls = [];
+  const bridge = makeBridge();
+  bridge.secrets = {
+    status: async () => ({ ok: true, value: [{ key: "local-llm.huggingface-token", configured: false, persistent: true }] }),
+    set: async (input) => { calls.push(["set", input.key, input.value]); return { ok: true, value: { saved: true, persistent: true } }; },
+    remove: async (key) => { calls.push(["remove", key]); return { ok: true, value: { removed: true } }; },
+  };
+  const wizard = createFirstRunWizard({ bridge, document: globalThis.document });
+  const container = new FakeElement("div");
+  container.replaceChildren(wizard.render({ snapshot: makeSnapshot() }));
+  wizard.mount(container);
+  await new Promise((r) => setTimeout(r, 10));
+  let view = container.children[0];
+  assert.ok(collectText(view).includes("token は未保存です"));
+  // save flow: token value never rendered, only status
+  const input = (function findInput(node) {
+    const stack = [...node.children];
+    while (stack.length) {
+      const n = stack.shift();
+      if (n.tagName === "input" && n.type === "password") return n;
+      stack.push(...n.children);
+    }
+    return null;
+  })(view);
+  assert.ok(input, "password input present");
+  input.value = "hf_test_secret_value";
+  view.findButtonByText("保存").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls.filter((c) => c[0] === "set"), [["set", "local-llm.huggingface-token", "hf_test_secret_value"]]);
+  view = container.children[0];
+  const text = collectText(view);
+  assert.ok(text.includes("保存しました") || text.includes("token は保存済みです"), "status flips to saved");
+  assert.ok(!text.includes("hf_test_secret_value"), "token value must never be rendered");
+  // remove flow
+  view.findButtonByText("削除").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls.filter((c) => c[0] === "remove"), [["remove", "local-llm.huggingface-token"]]);
+});

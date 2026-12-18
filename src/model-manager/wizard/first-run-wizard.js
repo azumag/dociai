@@ -25,9 +25,15 @@ const VERDICT_LABELS = Object.freeze({
   unknown: "不明",
 });
 
+// Hugging Face token の secret key — main 側 model-download-service が参照する
+// キーと一致させる (electron/main/services/local-llm/models/model-download-service.ts)。
+const HF_TOKEN_SECRET_KEY = "local-llm.huggingface-token";
+
 export function createFirstRunWizard({ bridge, document, restore = null, onSnapshotChange = null, onComplete = null }) {
   const machine = createWizardStateMachine({ restore });
   let riskyConfirmed = false;
+  let hfTokenSaved = null; // null=未確認 / true / false — secrets.status で初期化
+  let hfTokenMessage = null;
   let disposed = false;
   const listeners = [];
   let testConsole = null;
@@ -72,8 +78,57 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
       list.appendChild(el("li", "native runtime は利用可能です"));
     }
     root.appendChild(list);
+    root.appendChild(renderHfTokenSection());
     root.appendChild(navButtons({ showBack: false }));
     return root;
+  }
+
+  // Hugging Face token の入力・保存・削除 (#81 追加TODO)。gated model の download に
+  // 必要。token 本体は描画しない — 保存済みかどうかの status だけを出す (secret を
+  // DOM に載せない)。保存先は secrets IPC (#42 SecretStore)。
+  function renderHfTokenSection() {
+    const section = el("section");
+    section.className = "wizard-hf-token";
+    section.appendChild(el("h4", "Hugging Face token (gated model 用)"));
+    const status = el("p", hfTokenSaved === null ? "状態を確認しています…" : hfTokenSaved ? "token は保存済みです" : "token は未保存です (gated model で必要になります)");
+    section.appendChild(status);
+    if (hfTokenMessage) section.appendChild(el("p", hfTokenMessage));
+    const input = document.createElement("input");
+    input.type = "password";
+    input.setAttribute("aria-label", "Hugging Face token");
+    input.placeholder = "hf_...";
+    section.appendChild(input);
+    const save = el("button", "保存");
+    save.type = "button";
+    on(save, "click", async () => {
+      const value = input.value?.trim();
+      if (!value) { hfTokenMessage = "token を入力してください"; rerender(); return; }
+      const result = await bridge.secrets.set({ key: HF_TOKEN_SECRET_KEY, value });
+      hfTokenSaved = Boolean(result.ok);
+      hfTokenMessage = result.ok ? "保存しました" : `保存に失敗しました: ${result.error?.message ?? "不明なエラー"}`;
+      rerender();
+    });
+    section.appendChild(save);
+    const remove = el("button", "削除");
+    remove.type = "button";
+    on(remove, "click", async () => {
+      const result = await bridge.secrets.remove(HF_TOKEN_SECRET_KEY);
+      hfTokenSaved = result.ok ? false : hfTokenSaved;
+      hfTokenMessage = result.ok ? "削除しました" : `削除に失敗しました: ${result.error?.message ?? "不明なエラー"}`;
+      rerender();
+    });
+    section.appendChild(remove);
+    return section;
+  }
+
+  // 初期 status の取得は fire-and-forget — 結果は rerender で反映する。
+  if (bridge.secrets?.status) {
+    void bridge.secrets.status([HF_TOKEN_SECRET_KEY]).then((result) => {
+      if (!result.ok || disposed) return;
+      const entry = (result.value ?? []).find((s) => s.key === HF_TOKEN_SECRET_KEY) ?? result.value?.[0];
+      hfTokenSaved = Boolean(entry?.present ?? entry?.configured ?? entry);
+      rerender();
+    }).catch(() => {});
   }
 
   function renderRecommendation({ snapshot }) {
