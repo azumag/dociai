@@ -2031,3 +2031,33 @@ body.obs.transparent { background: transparent; }
   .twitch-tabs button.is-active { outline: 2px solid Highlight; outline-offset: -2px; }
   .rule-condition-group, .rule-condition-leaf, .trace-match-row, .reward-selector-error { border: 1px solid CanvasText; }
 }
+
+/* issue #202: overlay cue stage — covers the whole OBS canvas, never intercepts input, stays
+   transparent, and renders BELOW the existing comment/reply/speech cards (z-index of cues is
+   config-driven inside the stage, but the stage itself sits under the persistent UI layer). */
+.obs-overlay-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.obs-overlay-cue {
+  position: absolute;
+  pointer-events: none;
+}
+.obs-overlay-cue-inner {
+  width: 100%;
+  height: 100%;
+}
+.obs-overlay-cue-inner img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* the stage forms its own stacking context (z-index 0), so cue zIndex values can never cover
+   the persistent comment/reply/speech UI — those always paint above it. */
+.obs-root > :not(.obs-overlay-stage) {
+  position: relative;
+  z-index: 1;
+}
