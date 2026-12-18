@@ -11,6 +11,10 @@ import { createReaderItemKey } from "../../readers/reader-runner.js";
 import { buildOutputLimitWarning, isOutputLimitFinishReason } from "../../ai-finish-reason.js";
 import { guardPipelineContext } from "../contracts.js";
 import { resolvePersona as selectPersona } from "../../personas/persona-selection-policy.js";
+// issue #194 legacy cleanup: dedupe keyの正規化は normalize-news-key.js の正典実装へ統一する
+// (重複していたlocal実装を撤去)。suffix pattern無し・240 capの動作は旧local実装とdedupe用途で
+// 実質同じ — keyの不一致だけが重複読み上げリスクであり、capによる後半切断は全keyで一貫する。
+import { normalizeTitleKey as normalizeTitle } from "../selection/normalize-news-key.js";
 
 const MOCK_NEWS = [
   { title: "ローカルPoCが初起動", description: "配信AIコンパニオンのローカルPoCが初めて起動し、コメントへの音声応答に成功した。", guid: "mock-1", publishedAt: "2026-07-01T09:00:00+09:00", sourceName: "mock" },
@@ -23,14 +27,6 @@ function stripHtml(html) {
   const div = document.createElement("div");
   div.innerHTML = html ?? "";
   return (div.textContent ?? "").replace(/\s+/g, " ").trim();
-}
-
-function normalizeTitle(title) {
-  return (title ?? "")
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/https?:\/\/\S+/g, "")
-    .replace(/[\p{P}\p{S}\s]/gu, "");
 }
 
 function parseDate(value) {
