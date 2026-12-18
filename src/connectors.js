@@ -217,11 +217,27 @@ class ElectronMainConnector {
         ...(opts.stream === true ? { stream: true } : {}),
       },
     });
-    const result = await new Promise((resolve, reject) => {
-      const cancel = () => { void cancelElectronAiRequest(requestId); reject(cancelledError(this.id)); };
-      opts.signal?.addEventListener("abort", cancel, { once: true });
-      response.then(resolve, reject).finally(() => opts.signal?.removeEventListener("abort", cancel));
-    }).finally(() => { if (streaming) aiTokenRoutes.delete(requestId); });
+    let result;
+    try {
+      result = await new Promise((resolve, reject) => {
+        const cancel = () => { void cancelElectronAiRequest(requestId); reject(cancelledError(this.id)); };
+        opts.signal?.addEventListener("abort", cancel, { once: true });
+        response.then(resolve, reject).finally(() => opts.signal?.removeEventListener("abort", cancel));
+      });
+    } finally {
+      if (streaming) {
+        // 実機計測 (issue #48): "ai:token" event と invoke 応答は別 IPC チャネルを通り、
+        // token は main で生成中に送信されるにもかかわらず renderer では invoke 応答より
+        // 0.1-0.2ms 後に処理されることがある (順序保証なし)。このまま route を即削除すると
+        // in-flight token が全て落ちて partial が一度も出ない。invoke 応答の処理後に短い
+        // drain 窓を挟み、renderer のタスクキューに滞留している token event を先に吐かせて
+        // から cleanup する — partial が描画されてから final へ置き換わる正しい順序になる。
+        // 窓を超えた遅延 token は破棄されるが、final 確定後の partial は表示上むしろ有害なので
+        // その破棄は仕様どおり。25ms は応答1回あたりの追加遅延として無視できる大きさ。
+        await new Promise((resolveDrain) => setTimeout(resolveDrain, 25));
+        aiTokenRoutes.delete(requestId);
+      }
+    }
     if (result?.ok) return result.value;
     const error = result?.error ?? { code: "UNKNOWN", message: "Main processから応答を取得できませんでした" };
     throw new ConnectorError(`${this.id}: ${error.message}`, {
