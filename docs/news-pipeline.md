@@ -63,6 +63,21 @@ commit (ItemProcessingStore.markRead — delivery成功後にのみ)
 | article取得・research | 利用可能 | 制限あり・degrade 表示 |
 | 履歴永続化 | userData へ atomic write + 破損backup | session のみ (memory) |
 
+## performance budget と計測
+
+stage ごとの所要時間は `diagnostics.timingsMs` に記録されます（issue #194）。初期目標:
+
+| 区間 | 目標 |
+| --- | --- |
+| feed取得 | cache hit 1秒未満、network 通常10秒以内 |
+| article/search/research 合計 | 30秒目標・hard timeout 60秒 |
+| generation + rewrite | connector 設定に従う |
+| 同時 pipeline | 1本まで |
+
+`timingsMs` のキーは `acquire` / `select` / `research` / `generate` / `quality` / `deliver`。
+同一 stage が rewrite で複数回実行された場合は累積されます。budget 超過時の強制停止は
+なく、計測と diagnostics export での確認が運用手段です。
+
 ## retry / commit / history semantics
 
 - retry: `news.retry` (maxAttempts/initialDelaySeconds/maxDelaySeconds、指数 backoff)。
