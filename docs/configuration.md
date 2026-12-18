@@ -602,3 +602,24 @@ OBS WebSocketのパスワードはこの設定には書けません (書くと�
 4. **AI生成キュー** — 同時にAI呼び出しが走らないようトークンで直列化 (本PoCでは `NewsReader.busy` が相当)
 
 このうち 1 と 2 は `NewsReader` に追加しやすい (fetchAllの後段にフィルタを挟むだけ)。
+
+## news.pipeline (issue #194)
+
+多段ニュース pipeline の rollout 設定。
+
+```json
+{
+  "news": {
+    "pipeline": { "version": 2, "enabled": true }
+  }
+}
+```
+
+| field | default | 意味 |
+| --- | --- | --- |
+| `version` | `2` | pipeline 実装のversion。`1` のruntimeは撤去済みで、指定すると警告を出しつつversion 2として動作します |
+| `enabled` | `true` | `false` で多段pipeline経路だけを停止します（`news.enabled` とは別の、経路単位のopt-out。pipeline配線の異常時に機能設定を残したまま切り離せます） |
+
+既存configへの既定値注入のみで schemaVersion は変わりません。既存の `news` 直下の項目
+（`enabled`/`trigger`/`persona`/`mode`/`sources`/`maxItems`/`dedupe`/`style`/`retry`）は
+引き続き正典です。

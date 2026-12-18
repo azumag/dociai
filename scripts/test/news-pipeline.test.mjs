@@ -464,3 +464,26 @@ test("stale random-persona generation never reaches onRead or speech delivery", 
   assert.equal(readCalls, 0);
   assert.equal(speechCalls, 0);
 });
+
+// issue #194: news.pipeline.enabled=false は rollout の明示 opt-out — news.enabled=true でも
+// pipeline経路を止める。acquire すら走らないことを固定する。
+test("pipeline.enabled=false skips the run before any stage executes", async () => {
+  const item = { guid: "g1", title: "t1", processingKey: "news:g1", sourceName: "s" };
+  const { coordinator, calls } = makeHarness({
+    config: baseConfig({ pipeline: { version: 2, enabled: false } }),
+    impls: { acquire: async () => [item] },
+  });
+  const result = await coordinator.run({ generation: 1 });
+  assert.equal(result.status, "skipped");
+  assert.deepEqual(calls, [], "no stage may execute when the pipeline rollout flag is off");
+});
+
+test("pipeline.enabled=true (or absent) preserves the normal run", async () => {
+  const item = { guid: "g1", title: "t1", processingKey: "news:g1", sourceName: "s" };
+  const enabled = makeHarness({ config: baseConfig({ pipeline: { version: 2, enabled: true } }), impls: { acquire: async () => [item] } });
+  const enabledResult = await enabled.coordinator.run({ generation: 1 });
+  assert.equal(enabledResult.status, "delivered");
+  const absent = makeHarness({ config: baseConfig(), impls: { acquire: async () => [item] } });
+  const absentResult = await absent.coordinator.run({ generation: 1 });
+  assert.equal(absentResult.status, "delivered", "absent pipeline config must not change existing behavior");
+});
