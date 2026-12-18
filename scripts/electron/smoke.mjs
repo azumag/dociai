@@ -63,6 +63,17 @@ async function waitForConsolePage(browser, timeoutMs = 10_000) {
 }
 
 try {
+  // #194 Electron E2E matrix row (news pipeline happy path): pre-seed a complete news-enabled
+  // config into the fresh userDataDir BEFORE first boot. A raw config.save over IPC cannot be
+  // used for this — it persists fine but nothing notifies the console runtime, so the renderer
+  // would keep running the boot-time config (the settings UI normally calls applyLoadedConfig
+  // itself after saving). The fixture is the same minimal valid config the browser e2e uses,
+  // repointed at a fast interval trigger so the run fires on its own within seconds of boot.
+  const seedConfig = JSON.parse(await fs.readFile(path.join(repoRoot, "e2e/fixtures/config.mock.json"), "utf8"));
+  seedConfig.triggers = { ...(seedConfig.triggers ?? {}), smoke_news_interval: { type: "interval", seconds: 3 } };
+  seedConfig.news = { ...(seedConfig.news ?? {}), enabled: true, trigger: "smoke_news_interval", mode: "topic", sources: [{ name: "mock", type: "mock" }], maxItems: 2, dedupe: true };
+  await fs.writeFile(path.join(userDataDir, "config.json"), JSON.stringify(seedConfig, null, 2), { encoding: "utf8", mode: 0o600 });
+
   const electronArgs = [
     `--remote-debugging-port=${port}`,
     "--headless",
@@ -83,6 +94,11 @@ try {
   await waitForJson(`http://127.0.0.1:${port}/json/version`);
   browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${port}` });
   consolePage = await waitForConsolePage(browser);
+  // Renderer-side console output is the only place pipeline stage failures surface (the
+  // runtime logs through deps.log -> console). Capture it from the start so a failed wait
+  // below can say WHY the run never committed instead of just timing out.
+  consolePage.on("console", (message) => logs.push(`[renderer:${message.type()}] ${message.text()}\n`));
+  consolePage.on("pageerror", (error) => logs.push(`[renderer:error] ${error.message}\n`));
   await consolePage.waitForSelector("body", { timeout: 10_000 });
   const checks = await consolePage.evaluate(async () => ({
     platform: await window.dociai.platform.getInfo(),
@@ -192,6 +208,36 @@ try {
   assert.equal(secretStatus.ok, true, JSON.stringify(secretStatus));
   assert.equal(secretStatus.value[0].configured, true);
   await consolePage.evaluate(() => window.dociai.secrets.remove("connector.smoke.apiKey"));
+  // #194: wait for the interval-triggered news run to complete end to end. Success means the
+  // pipeline generated contract-formatted text through the real Main AiService mock, passed
+  // the deterministic quality gate, delivered, committed, and persisted a history record via
+  // news-history:save IPC. Fixed sleeps are banned by the rollout spec — poll the history.
+  let newsRecords = [];
+  const newsDeadline = Date.now() + 45_000;
+  while (Date.now() < newsDeadline) {
+    const loaded = await consolePage.evaluate(() => window.dociai.newsHistory.load({}));
+    if (loaded.ok && Array.isArray(loaded.value.records) && loaded.value.records.length > 0) {
+      newsRecords = loaded.value.records;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  if (newsRecords.length === 0) {
+    const pageText = await consolePage.evaluate(() => document.body?.innerText?.slice(0, 9000) ?? "(no body)").catch(() => "(evaluate failed)");
+    const configNow = await consolePage.evaluate(async () => {
+      const current = await window.dociai.config.get();
+      return current.ok ? { news: current.value.config.news, triggerKeys: Object.keys(current.value.config.triggers ?? {}), personas: (current.value.config.personas ?? []).map((persona) => persona.id) } : current;
+    }).catch((error) => `(evaluate failed: ${error.message})`);
+    assert.fail(`news pipeline did not produce a history record within 45s\n--- config now ---\n${JSON.stringify(configNow)}\n--- console page text ---\n${pageText}\n--- child logs ---\n${logs.join("")}`);
+  }
+  // History records are the dedupe/delivery store shape (titleKey/topicKey/outcome — see
+  // news-history-store.js), not the generated text itself. `outcome: "delivered"` is the
+  // end-to-end success signal: generation passed the quality gate, delivery committed, and the
+  // record round-tripped through the real news-history save/load IPC.
+  assert.ok(
+    newsRecords.some((record) => typeof record.titleKey === "string" && record.titleKey.length > 0 && record.outcome === "delivered"),
+    `no delivered record in history: ${JSON.stringify(newsRecords)}`,
+  );
   await consolePage.evaluate(() => window.dociai.windows.openObs());
   await waitForJson(`http://127.0.0.1:${port}/json/list`);
   const withObs = await browser.pages();

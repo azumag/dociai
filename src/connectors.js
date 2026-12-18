@@ -532,6 +532,25 @@ const MOCK_REPLIES = [
   "はいはい、ツッコミどころ満載ですね。",
 ];
 
+// electron/main/services/ai/providers/mock.ts の MOCK_NEWS_RESPONSE と同一内容。
+// src (renderer/browser共有) とelectron側でimport経路をまたげないため、契約上同一であることを
+// 両側のコメントで明示する形で重複を許容する (issue #194)。
+const MOCK_NEWS_TITLE = "ローカルPoCの動作確認が完了";
+const MOCK_NEWS_BODY =
+  "開発チームはローカル環境で動く配信AIコンパニオンの動作確認が完了したと発表しました。" +
+  "今回確認されたのは、コメントへの音声応答とニュース読み上げの基本的な流れで、" +
+  "特別な外部サービスを使わずに手元の環境だけで再現できる点が特徴です。" +
+  "関係者によると、次の段階では表示面の連携強化が進められる見通しで、" +
+  "利用者からの報告をもとに細かな調整が重ねられているといいます。" +
+  "今後も段階的な確認が続けられる予定です。";
+const MOCK_NEWS_RESPONSE = [
+  `===TITLE===\n${MOCK_NEWS_TITLE}`,
+  `===BODY===\n${MOCK_NEWS_BODY}`,
+  `===SUMMARY===\n${MOCK_NEWS_TITLE}`,
+  "===ENTITIES===\n",
+  "===SOURCE_IDS===\n",
+].join("\n");
+
 class MockConnector {
   #i = 0;
 
@@ -554,7 +573,11 @@ class MockConnector {
     }
     const content = typeof last?.content === "string" ? last.content : "";
     if (content.includes("ニュース")) {
-      return { text: "モックニュースです。本日、ローカルPoCが無事に動いたそうです。開発は次の段階へ進みます。", usage: null };
+      // Main側mock provider (electron/main/services/ai/providers/mock.ts) と同じ出力契約形。
+      // 短い一文だけを返すとv2 pipelineの品質ゲート (too_short) で必ず失敗し、browser modeの
+      // ニュース読み上げがmockでは一度も成功しない — dev/test connectorのfidelity問題なので、
+      // 品質ゲートを実際に通過する長さ・構造の決定的な応答を返す。
+      return { text: MOCK_NEWS_RESPONSE, usage: null };
     }
     const line = MOCK_REPLIES[this.#i++ % MOCK_REPLIES.length];
     return { text: `${line}(モック応答)`, usage: null };
