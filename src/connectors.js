@@ -156,6 +156,32 @@ const SERVICE_ERROR_KINDS = {
   CANCELLED: "cancelled",
 };
 
+// issue #48 streaming race fix: "ai:token" の app event と chat invoke の応答は別 IPC
+// チャネルを通るため到着順序の保証がない — invoke 応答が token event を追い越すと、
+// chat 完了時の unsubscribe が in-flight の token を落とす (実機検証で初回応答の
+// partial が出ない事象として観測)。そこで購読解除の競合自体を消すため、購読は
+// request ごとに張り直さず renderer プロセスに一度だけ張り、requestId → onToken の
+// map で振り分ける。完了後に届いた遅延 token は map に残っていないため自然に無視される。
+// module-level singleton にする理由: connector は config 再読込ごとに作り直されるため、
+// instance ごとの永久購読だと再読込のたびに ipcRenderer listener が累積して leak になる。
+const aiTokenRoutes = new Map();
+let aiTokenSubscriptionArmed = false;
+// test-only: module-level singleton は renderer 一生涯に一度の設計で、production では
+// bridge が変わらないため再 arm は不要。test では fake bridge を張り替えるので reset を用意する。
+export function resetAiTokenSubscriptionForTest() {
+  aiTokenSubscriptionArmed = false;
+  aiTokenRoutes.clear();
+}
+function ensureAiTokenSubscription() {
+  if (aiTokenSubscriptionArmed || !hasElectronAiTokenEvents()) return;
+  aiTokenSubscriptionArmed = true;
+  subscribeAiTokensThroughElectron((event) => {
+    const listener = event?.requestId ? aiTokenRoutes.get(event.requestId) : null;
+    if (!listener || typeof event.text !== "string" || !event.text) return;
+    try { listener(event.text); } catch { /* consumer 側の例外で streaming を止めない */ }
+  });
+}
+
 class ElectronMainConnector {
   #sequence = 0;
 
@@ -173,15 +199,12 @@ class ElectronMainConnector {
     const requestId = opts.requestId ?? `renderer-${Date.now()}-${++this.#sequence}`;
     if (opts.signal?.aborted) throw cancelledError(this.id);
     // issue #48 streaming: `stream: true` + onToken 指定時は main の "ai:token" push を
-    // この requestId の token だけに絞って caller の onToken へ橋渡しする。購読は chat
-    // invoke より先に張る — 逆順だと最初の token が subscription 確立前に main から
-    // 飛んで取りこぼす。token のバッチング/DOM 更新頻度の制御は consumer (boot.js) 側。
-    let unsubscribeTokens = null;
-    if (opts.stream === true && typeof opts.onToken === "function" && hasElectronAiTokenEvents()) {
-      unsubscribeTokens = subscribeAiTokensThroughElectron((event) => {
-        if (event?.requestId !== requestId || typeof event.text !== "string" || !event.text) return;
-        try { opts.onToken(event.text); } catch { /* consumer 側の例外で streaming を止めない */ }
-      });
+    // この requestId の token だけに絞って caller の onToken へ橋渡しする。登録は chat
+    // invoke より先 — 逆順だと最初の token が main から飛んで取りこぼす。
+    const streaming = opts.stream === true && typeof opts.onToken === "function";
+    if (streaming) {
+      ensureAiTokenSubscription();
+      aiTokenRoutes.set(requestId, opts.onToken);
     }
     const response = chatThroughElectron({
       connectorId: this.id,
@@ -198,7 +221,7 @@ class ElectronMainConnector {
       const cancel = () => { void cancelElectronAiRequest(requestId); reject(cancelledError(this.id)); };
       opts.signal?.addEventListener("abort", cancel, { once: true });
       response.then(resolve, reject).finally(() => opts.signal?.removeEventListener("abort", cancel));
-    }).finally(() => { unsubscribeTokens?.(); });
+    }).finally(() => { if (streaming) aiTokenRoutes.delete(requestId); });
     if (result?.ok) return result.value;
     const error = result?.error ?? { code: "UNKNOWN", message: "Main processから応答を取得できませんでした" };
     throw new ConnectorError(`${this.id}: ${error.message}`, {
