@@ -2061,3 +2061,104 @@ body.obs.transparent { background: transparent; }
   position: relative;
   z-index: 1;
 }
+
+/* issue #203: overlay-cue layout editor + preview surface. the canvas is a fixed 16:9 box —
+   editing coordinates and preview playback share it, so it must never stretch to a different
+   aspect than the production base canvas. */
+.overlay-layout-editor {
+  margin: 8px 0;
+}
+.overlay-layout-canvas {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  max-width: 640px;
+  background: #0a0a0c;
+  border: 1px solid #3a3630;
+  overflow: hidden;
+}
+.overlay-layout-safe-area {
+  position: absolute;
+  border: 1px dashed rgba(120, 200, 120, 0.5);
+  pointer-events: none;
+}
+.overlay-layout-rect {
+  position: absolute;
+  border: 1px solid rgba(230, 200, 120, 0.9);
+  background: rgba(230, 200, 120, 0.18);
+  cursor: grab;
+  touch-action: none;
+  font-size: 10px;
+  color: #cdc6ba;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  min-width: 8px;
+  min-height: 8px;
+}
+.overlay-layout-rect[data-estimated="true"] {
+  border-style: dashed;
+}
+.overlay-layout-controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.overlay-anchor-grid {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 22px);
+  gap: 2px;
+  margin-top: 4px;
+}
+.overlay-anchor-cell {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 1;
+}
+.overlay-anchor-cell[aria-pressed="true"] {
+  background: rgba(230, 200, 120, 0.35);
+}
+/* cues rendered by the preview controller inside the layout canvas reuse the production
+   renderer DOM exactly — only the positioning context differs. */
+.overlay-layout-canvas .obs-overlay-cue {
+  position: absolute;
+  pointer-events: none;
+}
+.overlay-validation-panel {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid #3a3630;
+  border-radius: 2px;
+  font-size: 12px;
+}
+.overlay-validation-panel[data-state="ok"] {
+  color: #8fc98f;
+}
+.overlay-validation-panel[data-state="error"] {
+  border-color: rgba(220, 120, 90, 0.6);
+}
+.overlay-validation-panel ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.overlay-validation-link {
+  background: none;
+  border: none;
+  color: #e0a080;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+  text-decoration: underline;
+  font-size: 12px;
+}
+.overlay-preview-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}

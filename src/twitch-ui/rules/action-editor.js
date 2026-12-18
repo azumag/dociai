@@ -21,6 +21,9 @@ import {
   DEFAULT_OVERLAY_AUDIO, DEFAULT_OVERLAY_POLICY, DEFAULT_OVERLAY_TIMING,
   DEFAULT_OVERLAY_TRANSITION, DEFAULT_OVERLAY_VISUAL,
 } from "../../overlay/overlay-cue-defaults.js";
+import { validateOverlayCueConfig } from "../../overlay/overlay-cue-validation.js";
+import { renderOverlayLayoutEditor } from "./overlay-layout-editor.js";
+import { OverlayPreviewController } from "../../overlay-preview/overlay-preview-controller.js";
 
 const KIND_LABEL = { "ai-response": "AI応答", "template-speech": "テンプレ発話", "overlay-cue": "オーバーレイcue" };
 
@@ -93,7 +96,19 @@ function selectField(document, { label, value, options, path, onChange }) {
   return wrap;
 }
 
+// preview controllers are keyed by the ACTION object — the one thing stable across the editor's
+// wholesale re-renders. a controller is created lazily on the first preview click (never at
+// render time), at most one per action, and replaced whenever the stage element changed, so a
+// re-render never strands playback in a detached canvas. an idle controller costs one empty
+// dispatcher tick interval; playback resources are all inside the renderer's per-cue tracking.
+const previewControllers = new WeakMap();
+
+// per-editor ephemeral UI state (aspect lock toggle, current preview stage). module-level because
+// the editor re-renders wholesale; keyed objects would need the same lifetime management anyway.
+const overlayEditorState = { aspectLock: { enabled: false }, previewStage: null };
+
 function renderOverlayCueEditor(body, action, { path, onStructuralChange, overlayAssetsApi }, document) {
+  overlayEditorState.previewStage = null;
   const cue = action.cue && typeof action.cue === "object" && !Array.isArray(action.cue) ? action.cue : (action.cue = { visual: { assetId: "overlay-image" } });
   const set = (section, field, value) => {
     cue[section] ??= {};
@@ -174,6 +189,122 @@ function renderOverlayCueEditor(body, action, { path, onStructuralChange, overla
   body.append(textField(document, { label: "channel", value: cue.policy?.channel ?? DEFAULT_OVERLAY_POLICY.channel, path: pathJoin(path, "cue.policy.channel"), onChange: (value) => set("policy", "channel", value) }));
   body.append(selectField(document, { label: "mode", value: cue.policy?.mode ?? DEFAULT_OVERLAY_POLICY.mode, options: OVERLAY_POLICY_MODES, path: pathJoin(path, "cue.policy.mode"), onChange: (value) => set("policy", "mode", value) }));
   body.append(numberField(document, { label: "maxQueue", value: cue.policy?.maxQueue ?? DEFAULT_OVERLAY_POLICY.maxQueue, path: pathJoin(path, "cue.policy.maxQueue"), min: 1, max: MAX_OVERLAY_QUEUE, step: 1, onChange: (value) => set("policy", "maxQueue", value) }));
+
+  // issue #203 — 16:9 layout canvas + validation panel + preview controls. The canvas doubles
+  // as the preview stage so the operator edits and previews in the same coordinate space.
+  if (cue.visual) {
+    sectionTitle("位置・サイズ (16:9 canvas)");
+    const layoutHost = document.createElement("div");
+    body.append(layoutHost);
+    const layout = renderOverlayLayoutEditor(layoutHost, cue, { document, onStructuralChange, aspectLock: overlayEditorState.aspectLock });
+    if (layout?.canvas) overlayEditorState.previewStage = layout.canvas;
+  }
+
+  // validation: the same validator the save pipeline uses, rendered with focus navigation —
+  // clicking an issue scrolls/focuses the owning field instead of leaving the operator hunting.
+  const validation = validateOverlayCueConfig(cue);
+  const issuePanel = document.createElement("div");
+  issuePanel.className = "overlay-validation-panel";
+  issuePanel.setAttribute("role", "status");
+  if (validation.issues.length === 0) {
+    issuePanel.textContent = "validation: OK";
+    issuePanel.dataset.state = "ok";
+  } else {
+    issuePanel.dataset.state = "error";
+    const list = document.createElement("ul");
+    for (const issue of validation.issues) {
+      const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "overlay-validation-link";
+      const fieldPath = pathJoin(path, "cue", ...(issue.path ?? []));
+      link.textContent = `${issue.severity === "warning" ? "警告" : "エラー"}: ${issue.message} (${fieldPath || "cue"})`;
+      link.addEventListener("click", () => {
+        const target = body.querySelector(`[data-config-path="${CSS.escape(fieldPath)}"]`) ?? body.querySelector(`[data-config-path^="${CSS.escape(pathJoin(path, "cue"))}"]`);
+        if (target) {
+          target.scrollIntoView?.({ block: "center" });
+          target.focus?.();
+        }
+      });
+      item.append(link);
+      list.append(item);
+    }
+    issuePanel.append(list);
+  }
+  body.append(issuePanel);
+
+  // preview controls — explicit user gesture starts playback (the autoplay answer for preview,
+  // per spec). disabled with an explicit reason in Browser mode where the asset service is absent.
+  sectionTitle("プレビュー");
+  const previewRow = document.createElement("div");
+  previewRow.className = "overlay-preview-controls";
+  const previewButton = document.createElement("button");
+  previewButton.type = "button";
+  previewButton.textContent = "この演出をプレビュー";
+  const burstButton = document.createElement("button");
+  burstButton.type = "button";
+  burstButton.textContent = "バースト preview (3件)";
+  const stopButton = document.createElement("button");
+  stopButton.type = "button";
+  stopButton.textContent = "停止";
+  const previewStatus = document.createElement("span");
+  previewStatus.className = "muted overlay-preview-status";
+  previewStatus.setAttribute("role", "status");
+  previewRow.append(previewButton, burstButton, stopButton, previewStatus);
+  body.append(previewRow);
+
+  const ensureController = () => {
+    if (!overlayEditorState.previewStage) return null;
+    const existing = previewControllers.get(action);
+    if (existing && existing.stage === overlayEditorState.previewStage && !existing.disposed) return existing;
+    existing?.dispose?.();
+    const controller = new OverlayPreviewController({
+      stage: overlayEditorState.previewStage,
+      document,
+      overlayAssetsApi: overlayAssetsApi ?? globalThis.window?.dociai?.overlayAssets ?? null,
+    });
+    previewControllers.set(action, controller);
+    return controller;
+  };
+  const controllerProbe = overlayAssetsApi ?? globalThis.window?.dociai?.overlayAssets;
+  if (!controllerProbe?.getPlaybackHandle) {
+    previewButton.disabled = true;
+    burstButton.disabled = true;
+    previewStatus.textContent = "Electron版のみ利用可能（asset serviceがありません）";
+  } else if (!overlayEditorState.previewStage) {
+    previewButton.disabled = true;
+    burstButton.disabled = true;
+    previewStatus.textContent = "音声のみのcueはcanvas preview対象外です";
+  }
+  previewButton.addEventListener("click", async () => {
+    const controller = ensureController();
+    if (!controller) return;
+    previewButton.disabled = true;
+    previewStatus.textContent = "preview実行中…";
+    try {
+      const outcome = await controller.preview(cue);
+      previewStatus.textContent = outcome?.status === "executed" || outcome?.status === "queued" ? `preview: ${outcome.status}` : `preview不可: ${outcome?.reason ?? "unknown"}`;
+    } finally {
+      previewButton.disabled = false;
+    }
+  });
+  burstButton.addEventListener("click", async () => {
+    const controller = ensureController();
+    if (!controller) return;
+    burstButton.disabled = true;
+    previewStatus.textContent = "バーストpreview実行中…";
+    try {
+      const outcomes = await controller.burst(cue, 3);
+      const summary = outcomes.map((entry) => entry?.status ?? "?").join("/");
+      previewStatus.textContent = `バースト: ${summary}`;
+    } finally {
+      burstButton.disabled = false;
+    }
+  });
+  stopButton.addEventListener("click", () => {
+    previewControllers.get(action)?.stopAll();
+    previewStatus.textContent = "停止しました";
+  });
 }
 
 /** Renders ONE action's editor into `root`. `ctx`: `{ path, personaOptions, onStructuralChange,
