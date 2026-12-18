@@ -155,6 +155,7 @@ const api: DociaiApi = {
       unload: (input) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_UNLOAD, input),
       generate: (input) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_GENERATE, input),
       cancel: (requestId) => invoke(CHANNELS.LOCAL_LLM_RUNTIME_CANCEL, requestId),
+      keepLoaded: () => invoke(CHANNELS.LOCAL_LLM_RUNTIME_KEEP_LOADED),
     },
   },
   translation: {

@@ -34,7 +34,15 @@ export type ModelManagerModelEntry = {
  * when the field appears later. */
 export type ModelManagerRuntimeSummary =
   | { available: false }
-  | { available: true; status: string; modelId: string | null };
+  | {
+      available: true;
+      status: string;
+      modelId: string | null;
+      /** #49 idle countdown: armed deadline (epoch ms) and window length, or null when the
+       * countdown is not armed / the wiring layer has no controller. The renderer renders the
+       * ticking "あとN秒" locally off deadlineMs — snapshots do NOT republish every second. */
+      idle?: { timeoutMs: number; deadlineMs: number | null } | null;
+    };
 
 export type ModelManagerSnapshot = {
   schemaVersion: typeof MODEL_MANAGER_SNAPSHOT_SCHEMA_VERSION;

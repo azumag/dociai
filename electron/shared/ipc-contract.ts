@@ -163,6 +163,9 @@ export type DociaiApi = {
        * "localLlm:runtime:generation" event として stream される (at-most-one terminal)。 */
       generate(input: GenerateInput): Promise<Result<{ requestId: string }>>;
       cancel(requestId: string): Promise<Result<{ cancelled: boolean }>>;
+      /** #49 idle countdown: "keep loaded" — resets the idle-unload countdown and returns the
+       * fresh deadline (epoch ms), or null when the countdown is not armed. */
+      keepLoaded(): Promise<Result<{ deadlineMs: number | null }>>;
     };
   };
   translation: {

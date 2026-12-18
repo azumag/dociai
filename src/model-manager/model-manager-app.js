@@ -184,6 +184,7 @@ export class ModelManagerApp {
           loadModel: (modelId) => this.runtimeController.loadModel(modelId),
           unloadModel: () => this.runtimeController.unloadModel(),
           cancelGeneration: (requestId) => this.runtimeController.cancelGeneration(requestId),
+          keepLoaded: () => this.runtimeController.keepLoaded(),
           refresh: () => this.runtimeController.refresh(),
         },
       }));

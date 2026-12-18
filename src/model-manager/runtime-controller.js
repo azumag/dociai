@@ -12,12 +12,17 @@ export function createRuntimeController({ bridge, onChange }) {
   let unsubs = [];
   let state = {
     status: "unknown",       // unknown | unavailable | idle | loading | ready | generating | unloading | error
-    detail: null,            // raw LocalLlmState
+    detail: null,            // raw LocalLlmState (+ additive `idle` countdown field from main)
     capabilities: null,
     loadPhase: null,
     error: null,
     actionInFlight: false,
   };
+  // #49 idle countdown: snapshots/refresh do not republish every second, so the ticking
+  // "あとN秒でunload" is driven by this interval. It only emits while a deadline is actually
+  // armed (ready/generating with a resident model) — never while the user is interacting with
+  // the load-model select in idle state, where a 1Hz rebuild would yank the control away.
+  let tickTimer = null;
 
   const emit = () => onChange({ ...state });
 
@@ -80,14 +85,28 @@ export function createRuntimeController({ bridge, onChange }) {
         }),
       ];
       void refresh();
+      tickTimer = setInterval(() => {
+        if (state.detail?.idle?.deadlineMs) emit();
+      }, 1000);
     },
     dispose() {
       for (const unsub of unsubs) unsub();
       unsubs = [];
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     },
     loadModel: (modelId) => action(() => bridge.localLlm.runtime.load({ modelId })),
     unloadModel: () => action(() => bridge.localLlm.runtime.unload()),
     cancelGeneration: (requestId) => action(() => bridge.localLlm.runtime.cancel(requestId)),
+    // "keep loaded" — countdown をリセットする。action() 経由にしない: refresh を待たずに
+    // deadline を即時反映したいのと、inFlight ガードで連打を抑える必要がない (冪等)。
+    keepLoaded: async () => {
+      if (!bridge?.localLlm?.runtime?.keepLoaded) return;
+      const result = await bridge.localLlm.runtime.keepLoaded();
+      if (result?.ok && state.detail?.idle) {
+        state = { ...state, detail: { ...state.detail, idle: { ...state.detail.idle, deadlineMs: result.value?.deadlineMs ?? state.detail.idle.deadlineMs } } };
+        emit();
+      }
+    },
     refresh,
   };
 }

@@ -26,6 +26,7 @@ import { installDisplayMediaHandler } from "./services/capture/display-media-han
 import { ModelRepository } from "./services/local-llm/models/model-repository";
 import { ModelManagerSnapshotService } from "./services/local-llm/model-manager-snapshot-service";
 import { LocalLlmService } from "./services/local-llm/local-llm-service";
+import { IdleUnloadController } from "./services/local-llm/runtime/idle-unload-controller";
 import { LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE } from "../shared/local-llm/events";
 import { NativeLoader } from "./services/local-llm/native-loader";
 import { HardwareProfileService, createNativeLoaderGpuProbe } from "./services/local-llm/planning/hardware-profile-service";
@@ -202,10 +203,28 @@ if (!hasLock) {
     // (a capability probe, never a model load) only runs when the first runtime IPC arrives —
     // app startup stays cheap and a missing native addon degrades to NATIVE_UNAVAILABLE
     // responses instead of a boot failure.
+    // #49 idle countdown: the residency policy (WHEN an idle resident model is proactively
+    // unloaded) lives in the wiring layer here, not in #45's service — the service only reports
+    // state transitions through onStateChange, and the IdleUnloadController below reacts:
+    // ready/generating (re)arm or touch the countdown, idle/unavailable cancel it. The forward
+    // reference is safe because transitions can only occur after IPC/generated calls, which all
+    // happen after both objects exist.
+    let idleUnloadController: IdleUnloadController | null = null;
     const localLlmRuntime = new LocalLlmService({
       modelRepository,
       nativeLoader,
       emitLoadProgress: (event) => controller?.emitToConsole(LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE, event),
+      onStateChange: (event) => {
+        const countdown = idleUnloadController;
+        if (!countdown) return;
+        if (event.status === "ready") {
+          if (countdown.isArmed) countdown.touch(); else countdown.arm();
+        } else if (event.status === "generating") {
+          countdown.touch();
+        } else if (event.status === "idle" || event.status === "unavailable") {
+          countdown.cancel("stopped");
+        }
+      },
     });
 
     // localLlmRuntime の後に配置する — local-gguf connector (issue #48) が chat 経路から
@@ -229,8 +248,25 @@ if (!hasLock) {
           available: true,
           status: state.status,
           modelId: state.status === "ready" || state.status === "generating" ? state.model.modelId : null,
+          idle: idleUnloadController ? { timeoutMs: idleUnloadController.idleTimeoutMs, deadlineMs: idleUnloadController.deadlineMs } : null,
         };
       },
+    });
+    // Firing unloads through the same public unload() path any caller uses — the service's own
+    // transition hook then cancels the (already-fired) countdown and the snapshot republish below
+    // propagates the new state. isBusy mirrors the controller's contract: never fire while a load,
+    // unload, or generation is in flight regardless of touch freshness.
+    idleUnloadController = new IdleUnloadController({
+      onIdleUnload: () => {
+        void localLlmRuntime.unload({}, localLlmRuntime.createRequestContext("console")).catch((error) => {
+          console.error("[dociai:local-llm] idle unload failed", error);
+        });
+      },
+      isBusy: () => {
+        const status = localLlmRuntime.getState().status;
+        return status === "generating" || status === "loading" || status === "unloading";
+      },
+      onEvent: () => modelManagerSnapshotService.notifyChanged("discrete"),
     });
     modelRepository.onDidChange(() => modelManagerSnapshotService.notifyChanged("discrete"));
 
@@ -355,10 +391,10 @@ if (!hasLock) {
       log: (message, fields) => console.error(`[dociai:twitch-composition] ${message}`, fields ?? {}),
     });
     await twitchComposition.initialize();
-    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, modelManagerSnapshots: modelManagerSnapshotService, localLlmRuntime, emitToConsole: (type, payload) => controller?.emitToConsole(type, payload), translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
+    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, modelManagerSnapshots: modelManagerSnapshotService, localLlmRuntime, localLlmIdleCountdown: idleUnloadController ?? undefined, emitToConsole: (type, payload) => controller?.emitToConsole(type, payload), translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
     app.once("before-quit", unregisterIpcHandlers);
     app.once("before-quit", () => aiService.dispose());
-    app.once("before-quit", () => localLlmRuntime.dispose());
+    app.once("before-quit", () => { idleUnloadController?.stop(); localLlmRuntime.dispose(); });
     app.once("before-quit", () => feedService.dispose());
     app.once("before-quit", () => newsSourceService.dispose());
     app.once("before-quit", () => newsSearchService.dispose());
