@@ -11,14 +11,8 @@ import { resolvePersona } from "./personas/persona-selection-policy.js";
 import { deriveIdentityKeys } from "./news/selection/dedupe-candidates.js";
 import { MemoryNewsHistoryStore } from "./news/selection/memory-news-history-store.js";
 import { NEWS_HISTORY_DEFAULTS } from "./news/selection/news-history-store.js";
-
-function normalizeTitle(title) {
-  return (title ?? "")
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/https?:\/\/\S+/g, "")
-    .replace(/[\p{P}\p{S}\s]/gu, "");
-}
+// issue #194 legacy cleanup: 正規化の正典実装へ統一 (news/selection/normalize-news-key.js)。
+import { normalizeTitleKey as normalizeTitle } from "./news/selection/normalize-news-key.js";
 
 function parseDate(value) {
   const t = Date.parse(value ?? "");
