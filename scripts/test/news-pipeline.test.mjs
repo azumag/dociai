@@ -341,9 +341,17 @@ test("random news persona is resolved once per item and stays identical across c
   let randomIndex = 0;
   const coordinator = createNewsPipelineCoordinator({
     getConfig: () => config,
-    getConnector: (connectorId) => ({ chat: async () => { connectorCalls.push(connectorId); return { text: `text-${connectorId}` }; } }),
+    getConnector: (connectorId) => ({ chat: async (messages) => {
+      connectorCalls.push(connectorId);
+      // issue #194 migration: prompt はニュース専用 builder が構築する。persona の
+      // systemPrompt は system message へ埋め込まれるので、そこから使用 persona を
+      // 検証する (旧 contextBuilder 経路の instrumentation の置き換え)。
+      const systemText = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+      for (const marker of ["tone-a", "tone-b"]) if (systemText.includes(marker)) promptPersonas.push(marker === "tone-a" ? "a" : "b");
+      return { text: `text-${connectorId}` };
+    } }),
     personaRouter: { get: (id) => personas[id] ?? null, defaultPersona: () => personas.a },
-    contextBuilder: { build: ({ persona }) => { promptPersonas.push(persona.id); return { messages: [{ role: "user", content: persona.systemPrompt }], debugText: persona.id }; } },
+    contextBuilder: { build: ({ persona }) => ({ messages: [{ role: "user", content: persona.systemPrompt }], debugText: persona.id }) },
     speechQueue: { enqueue: (item) => { speech.push(item); item.onDelivered?.(); return { ...item, state: "waiting" }; } },
     onRead: ({ persona, debugText }) => reads.push({ personaId: persona.id, debugText }),
     random: () => sequence[randomIndex++],
@@ -357,7 +365,9 @@ test("random news persona is resolved once per item and stays identical across c
   assert.equal(result.status, "delivered");
   assert.deepEqual(promptPersonas, ["a", "b"]);
   assert.deepEqual(connectorCalls, ["connector-a", "connector-b"]);
-  assert.deepEqual(reads, [{ personaId: "a", debugText: "a" }, { personaId: "b", debugText: "b" }]);
+  // debugText は生成サービス固有の内容になり persona id ではなくなった (migration)。
+  // 不変条件は persona が item ごとに1回だけ解決され全経路で同一であること。
+  assert.deepEqual(reads.map((r) => r.personaId), ["a", "b"]);
   assert.deepEqual(speech.map(({ personaId, voice }) => ({ personaId, voice })), [
     { personaId: "a", voice: personas.a.voice },
     { personaId: "b", voice: personas.b.voice },
@@ -372,14 +382,20 @@ test("random news persona is resolved once per item and stays identical across c
 test("random news persona works in topic/current/simple modes without changing each mode policy", async () => {
   for (const mode of ["topic", "current", "simple"]) {
     const item = { guid: mode, processingKey: `news:${mode}`, title: mode, sourceName: "source" };
-    const persona = { id: "p", name: "P", connector: "mock", enabled: true, voice: {} };
+    const persona = { id: "p", name: "P", connector: "mock", enabled: true, systemPrompt: "tone-marker-p", voice: {} };
     let seenMode = null;
     const seenPersonas = [];
     const coordinator = createNewsPipelineCoordinator({
       getConfig: () => baseConfig({ mode, randomPersona: true, personas: ["p"] }),
-      getConnector: () => ({ chat: async () => ({ text: "ok" }) }),
+      getConnector: () => ({ chat: async (messages) => {
+        // migration 後は contextBuilder ではなくニュース専用 prompt builder が persona を
+        // system message へ埋め込む。そこに persona 名が現れることで使用を検証する。
+        const systemText = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+        if (systemText.includes("tone-marker-p")) seenPersonas.push("p");
+        return { text: "ok" };
+      } }),
       personaRouter: { get: (id) => id === "p" ? persona : null, defaultPersona: () => persona },
-      contextBuilder: { build: ({ persona: selected }) => { seenPersonas.push(selected.id); return { messages: [], debugText: selected.id }; } },
+      contextBuilder: { build: ({ persona: selected }) => ({ messages: [], debugText: selected.id }) },
       speechQueue: { enqueue: () => ({ state: "waiting" }) },
       fetchAll: async () => [item],
       stages: {
@@ -388,7 +404,7 @@ test("random news persona works in topic/current/simple modes without changing e
     });
     const result = await coordinator.run({ generation: 1 });
     assert.equal(result.status, "delivered", mode);
-    assert.deepEqual(seenPersonas, ["p"], `${mode} must use the shared random-persona adapter path`);
+    assert.deepEqual(seenPersonas, ["p"], `${mode} must resolve the random persona into the generation prompt`);
     assert.equal(seenMode.mode, mode);
     assert.equal(seenMode.allowOpinion, mode !== "simple");
   }
