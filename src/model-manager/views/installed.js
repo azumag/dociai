@@ -7,7 +7,6 @@
 // installed 一覧での file 状態は #82 の scan 結果を待つ — slice 3 では installState の
 // 表示に留める (この判断は PR 本文に記録する)。
 import { createModelCard } from "../components/model-card.js";
-import { filterModels } from "../model-manager-reducer.js";
 
 export function renderInstalledView({ state, actions }) {
   const container = document.createElement("div");
@@ -33,6 +32,14 @@ export function renderInstalledView({ state, actions }) {
   const heading = document.createElement("h3");
   heading.textContent = `導入済み (${installedRows.length}件)`;
   container.appendChild(heading);
+  // #82: repair は scan → preview confirm → apply の流れ。確認なしの即時実行は行わない。
+  if (actions.repairScan) {
+    const repairButton = document.createElement("button");
+    repairButton.type = "button";
+    repairButton.textContent = "修復スキャン";
+    repairButton.addEventListener("click", () => actions.repairScan());
+    container.appendChild(repairButton);
+  }
   if (installedRows.length === 0) {
     const empty = document.createElement("p");
     empty.className = "muted model-manager-empty";
@@ -42,7 +49,21 @@ export function renderInstalledView({ state, actions }) {
     const list = document.createElement("div");
     list.className = "model-card-list";
     for (const row of installedRows) {
-      list.appendChild(createModelCard({ row, selected: state.view.selectedModelId === row.id, comparing: state.view.compareIds.includes(row.id), actions }));
+      const wrapper = document.createElement("div");
+      wrapper.className = "installed-row";
+      wrapper.appendChild(createModelCard({ row, selected: state.view.selectedModelId === row.id, comparing: state.view.compareIds.includes(row.id), actions }));
+      // #82: 削除は preview confirm dialog 経由でのみ実行する (直接 apply する経路は作らない)
+      if (actions.removeModel) {
+        const rowActions = document.createElement("div");
+        rowActions.className = "installed-row-actions";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "削除";
+        remove.addEventListener("click", () => actions.removeModel(row.id));
+        rowActions.appendChild(remove);
+        wrapper.appendChild(rowActions);
+      }
+      list.appendChild(wrapper);
     }
     container.appendChild(list);
   }

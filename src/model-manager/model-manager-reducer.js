@@ -8,7 +8,7 @@
 //    (issue: "view stateとselected modelをsession中保持") — controller が unload 時に
 //    module-level cache へ退避し、次回の initial state へ復元する。
 
-export const MODEL_MANAGER_ROUTES = Object.freeze(["overview", "catalog", "installed"]);
+export const MODEL_MANAGER_ROUTES = Object.freeze(["overview", "catalog", "installed", "runtime"]);
 export const MAX_COMPARE_MODELS = 3; // issue: "最大3件程度のcompare panel"
 
 export function createInitialModelManagerState({ view } = {}) {
