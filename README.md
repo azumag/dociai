@@ -141,6 +141,10 @@ flowchart TD
 ./scripts/create-github-issues.sh
 ```
 
+## 配信演出
+
+- [OBS演出（overlay-cue）利用ガイド](docs/obs-overlay-events.md) — Twitch チャネルポイント等に画像・効果音・transition 演出を連動させる機能（**Electron 版のみ**）。OBS 透明ウィンドウへの取り込みと音声取り込みの手順つき
+
 ## 参考
 
 - ニュース読み上げ機構は `azumag/soviet_now` (broadcast/radio_news.sh) を参考にしています。
