@@ -79,6 +79,14 @@ export class ModelManagerApp {
       button.classList.toggle("active", state.view.route === route);
     }
     if (!this.contentRoot) return;
+    // filter 入力のたびに全再描画するため、フォーカス中の要素は key で同一要素を特定して
+    // 再描画後に focus と caret を復元する。復元しないと1文字入力するごとに focus が
+    // 外れて連続入力できない (実機検証で確認された不具合)。
+    const activeElement = this.document.activeElement;
+    const focusKey = activeElement?.dataset?.mmKey ?? null;
+    const selection = focusKey && typeof activeElement.selectionStart === "number"
+      ? [activeElement.selectionStart, activeElement.selectionEnd]
+      : null;
     this.contentRoot.replaceChildren();
 
     // loading/empty/error/unavailable — issue が要求する4状態。empty は view 側が描画する
@@ -127,6 +135,26 @@ export class ModelManagerApp {
       stamp.textContent = `最終同期: ${state.sync.at}`;
       this.contentRoot.appendChild(stamp);
     }
+
+    if (focusKey) {
+      const restore = this.#findByKey(this.contentRoot, focusKey);
+      if (restore && typeof restore.focus === "function") {
+        restore.focus();
+        if (selection && typeof restore.setSelectionRange === "function" && restore.type !== "select-one") {
+          try { restore.setSelectionRange(selection[0], selection[1]); } catch { /* non-text input */ }
+        }
+      }
+    }
+  }
+
+  #findByKey(node, key) {
+    const stack = [...(node.children ?? [])];
+    while (stack.length) {
+      const current = stack.shift();
+      if (current?.dataset?.mmKey === key) return current;
+      stack.push(...(current.children ?? []));
+    }
+    return null;
   }
 
   open() {
