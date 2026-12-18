@@ -162,3 +162,84 @@ export type DownloadProgressEvent = {
 export type DownloadStartInput =
   | { kind: "catalog"; catalogModelId: string; licenseAccepted: boolean }
   | { kind: "huggingface"; repo: string; revision: string; filename: string; displayName: string; expectedSizeBytes: number; expectedSha256?: string; license: ModelLicense; licenseAccepted: boolean };
+
+// ---------------------------------------------------------------------------------------------
+// Removal & repair (#77): reference-checked model removal with move-first quarantine semantics,
+// and preview/apply-separated registry/filesystem repair. See
+// electron/main/services/local-llm/models/model-removal-service.ts and registry-repair.ts.
+// ---------------------------------------------------------------------------------------------
+
+/** A reference to an installed model found outside the registry itself. `config` references are
+ * reported as dot-separated config paths (same convention as the overlay asset reference scan in
+ * electron/main/index.ts); `runtime` means the inference runtime currently has the model loaded
+ * or is in the middle of loading/unloading it. */
+export type ModelRemovalReference =
+  | { kind: "config"; path: string }
+  | { kind: "runtime"; state: string };
+
+export type RemovalPreviewResult = {
+  modelId: string;
+  displayName: string;
+  sizeBytes: number;
+  references: ModelRemovalReference[];
+  runtimeActive: boolean;
+  /** Short-lived opaque token binding this exact preview. applyRemoval rejects any token whose
+   * stored reference fingerprint no longer matches a freshly-computed scan, so a stale preview
+   * can never be used to silently remove a model that acquired new references in the meantime. */
+  confirmToken: string;
+  confirmTokenExpiresAt: string;
+};
+
+export type RemovalApplyInput = { modelId: string; confirmToken: string; force?: boolean };
+
+export type RemovalApplyResult =
+  | { status: "removed"; modelId: string; quarantineId: string }
+  | { status: "rejected"; reason: string; references: ModelRemovalReference[] }
+  | { status: "failed"; reason: string; rollback: "restored" | "not-needed" | "failed" };
+
+/** What scan() found, and what apply() would do about it. `action` is deliberately limited to
+ * reversible or registry-only operations — repair NEVER hard-deletes anything itself; files it
+ * removes from service go through the quarantine manager so they can be restored. */
+export type RepairIssueKind =
+  | "missing-file"
+  | "size-mismatch"
+  | "hash-mismatch"
+  | "orphan-file"
+  | "abandoned-staging"
+  | "stale-quarantine";
+
+export type RepairAction = "drop-registry-entry" | "quarantine-file" | "quarantine-and-drop-entry" | "purge-quarantine";
+
+export type RepairIssue = {
+  /** Stable identifier for this scan: sha256 of kind+relativePath, hex-truncated. applyRepair
+   * re-validates the on-disk state of every requested issue id before acting on it. */
+  id: string;
+  kind: RepairIssueKind;
+  modelId?: string;
+  relativePath: string;
+  detail: string;
+  action: RepairAction;
+};
+
+export type RepairScanResult = {
+  scannedAt: string;
+  issues: RepairIssue[];
+  confirmToken: string;
+  confirmTokenExpiresAt: string;
+};
+
+export type RepairApplyOutcome = { issueId: string; outcome: "applied" | "skipped-stale" | "failed"; detail?: string };
+
+export type RepairApplyResult = { outcomes: RepairApplyOutcome[] };
+
+export type QuarantineEntry = {
+  id: string;
+  modelId?: string;
+  originalRelativePath?: string;
+  quarantinedFileName: string;
+  quarantinedAt: string;
+  reason: string;
+  sizeBytes: number;
+};
+
+export type QuarantineListResult = { entries: QuarantineEntry[] };

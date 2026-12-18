@@ -132,6 +132,19 @@ const api: DociaiApi = {
       list: () => invoke(CHANNELS.LOCAL_LLM_DOWNLOAD_LIST),
       status: (jobId) => invoke(CHANNELS.LOCAL_LLM_DOWNLOAD_STATUS, jobId),
     },
+    removal: {
+      preview: (modelId) => invoke(CHANNELS.LOCAL_LLM_REMOVE_PREVIEW, modelId),
+      apply: (input) => invoke(CHANNELS.LOCAL_LLM_REMOVE_APPLY, input),
+    },
+    repair: {
+      scan: (options) => invoke(CHANNELS.LOCAL_LLM_REPAIR_SCAN, options),
+      apply: (input) => invoke(CHANNELS.LOCAL_LLM_REPAIR_APPLY, input),
+    },
+    quarantine: {
+      list: () => invoke(CHANNELS.LOCAL_LLM_QUARANTINE_LIST),
+      restore: (quarantineId) => invoke(CHANNELS.LOCAL_LLM_QUARANTINE_RESTORE, quarantineId),
+      purge: (quarantineId) => invoke(CHANNELS.LOCAL_LLM_QUARANTINE_PURGE, quarantineId),
+    },
   },
   translation: {
     translate: (input) => invoke(CHANNELS.TRANSLATION_TRANSLATE, input),

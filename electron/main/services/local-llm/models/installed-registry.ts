@@ -146,6 +146,23 @@ export class InstalledRegistry {
     return registry.models.find((model) => model.sha256.toLowerCase() === needle) ?? null;
   }
 
+  /** Removes a single entry by id, inside the same write lock as upsert (#77). Returns true when
+   * the entry existed. The removal service relies on this being atomic with respect to
+   * concurrent upserts: a model that re-installs mid-removal must never be silently dropped. */
+  async remove(modelId: string): Promise<boolean> {
+    return this.#locked(async () => {
+      const current = await this.#readRaw();
+      if (!current.registry.models.some((model) => model.id === modelId)) return false;
+      const next: InstalledRegistryFile = {
+        schemaVersion: INSTALLED_REGISTRY_SCHEMA_VERSION,
+        updatedAt: new Date().toISOString(),
+        models: current.registry.models.filter((model) => model.id !== modelId),
+      };
+      await this.#writeRaw(next);
+      return true;
+    });
+  }
+
   /** Inserts or replaces (by id) a single entry, inside one lock acquisition so the read-modify-
    * write cycle can never interleave with a concurrent save/upsert. */
   async upsert(entry: InstalledModelEntry): Promise<InstalledRegistryFile> {
