@@ -8,7 +8,7 @@ export const CONFIG_REGISTRY = Object.freeze({
   automationSharedTriggerModes: Object.freeze([descriptor("both", "両方読み上げる"), descriptor("random-one", "ランダムに片方だけ読み上げる")]),
   voiceEngines: Object.freeze([descriptor("webspeech", "Web Speech"), descriptor("voicevox", "VOICEVOX"), descriptor("bouyomi", "棒読みちゃん")]),
   newsModes: Object.freeze([descriptor("topic", "話題"), descriptor("current", "時事"), descriptor("simple", "簡潔")]),
-  newsSourceTypes: Object.freeze([descriptor("rss", "RSS"), descriptor("google-news", "Google News"), descriptor("mock", "Mock"), descriptor("local-gguf", "ローカルGGUF")]),
+  newsSourceTypes: Object.freeze([descriptor("rss", "RSS"), descriptor("google-news", "Google News"), descriptor("mock", "Mock")]),
   newsArticleFetchModes: Object.freeze([descriptor("never", "取得しない"), descriptor("auto", "自動"), descriptor("required", "必須")]),
   topicSourceTypes: Object.freeze([descriptor("todoist", "Todoist", { secretFields: ["token"] })]),
   eventTypes: Object.freeze([descriptor("comment", "コメント"), descriptor("follow", "フォロー"), descriptor("subscribe", "サブスク"), descriptor("bits", "Bits"), descriptor("reward", "チャネルポイント")]),
