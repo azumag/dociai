@@ -68,6 +68,7 @@ class FakeElement {
     this.value = "";
     this.type = "";
     this.name = "";
+    this.dataset = {};
   }
   set className(v) { this._class = String(v); }
   get className() { return this._class ?? ""; }
@@ -314,4 +315,19 @@ test("wizard: download progress syncs from snapshot jobs after reopen-restore", 
   wizard.mount(container);
   wizard.onSnapshot(makeSnapshot({ jobs: [{ id: "job-1", displayName: "Good", fileName: "g.gguf", state: "downloading", bytesDownloaded: 750, expectedSizeBytes: 1000, createdAt: "", catalogModelId: "good", updatedAt: "2026-01-01T00:00:00Z" }] }));
   assert.ok(collectText(container.children[0]).includes("75%"), "progressbar syncs from snapshot job");
+});
+
+test("wizard: completed download advances to test step on next snapshot (not inside render)", () => {
+  // 実機検出 bug: render 内で machine.next() するとその pass では download 画面のまま
+  // 滞留した。遷移は onSnapshot 側で行い、1回の publish で test step が描画されることを
+  // 固定する。
+  const wizard = createFirstRunWizard({ bridge: makeBridge(), document: globalThis.document });
+  wizard.machine.next(); wizard.machine.selectModel("good"); wizard.machine.next(); wizard.machine.next();
+  assert.equal(wizard.machine.step, "download");
+  const container = new FakeElement("div");
+  container.replaceChildren(wizard.render({}));
+  wizard.mount(container);
+  wizard.onSnapshot(makeSnapshot({ jobs: [{ id: "job-1", displayName: "Good", fileName: "g.gguf", state: "completed", bytesDownloaded: 1000, expectedSizeBytes: 1000, createdAt: "", catalogModelId: "good", updatedAt: "2026-01-01T00:00:00Z" }] }));
+  assert.equal(wizard.machine.step, "test", "machine advances on completion snapshot");
+  assert.ok(collectText(container.children[0]).includes("動作 test"), "test step renders in the same pass");
 });

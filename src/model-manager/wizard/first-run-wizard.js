@@ -274,8 +274,9 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
         });
         root.appendChild(retry);
       } else if (job.state === "completed") {
-        machine.error == null && machine.step === "download" && machine.next();
-        persist();
+        // step 遷移は render 内で行わない — render pass 中に machine を進めると画面が
+        // download step に滞留する (実機検証で検出)。遷移は onSnapshot 側で行い、ここは
+        // 完了表示のみ出す。
         root.appendChild(el("p", "install が完了しました。test へ進みます。"));
       }
     }
@@ -411,6 +412,18 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
     onSnapshot(snapshot) {
       if (disposed) return;
       latestSnapshot = snapshot;
+      // download 完了の遷移は render ではなくここで行う — render pass 中に step を進めると
+      // 画面が滞留するため。遷移後に persist してから再描画する。
+      if (machine.step === "download") {
+        const jobs = snapshot?.jobs ?? [];
+        const job = jobs.find((j) => j.id === machine.downloadJobId)
+          ?? jobs.filter((j) => j.catalogModelId === machine.selectedModelId).sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")))[0]
+          ?? null;
+        if (job?.state === "completed") {
+          machine.next();
+          persist();
+        }
+      }
       // download/test 以外の step でも再描画する — hardware 情報や recommendation 候補は
       // snapshot 依存であり、初回 mount 時に snapshot が間に合わない場合があるため。
       rerender();

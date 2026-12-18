@@ -278,6 +278,15 @@ export class ModelManagerApp {
     this.root.appendChild(holder);
     this.wizardOverlayHolder = holder;
     this.wizard.mount(holder);
+    // mount 直後に現在の snapshot を即時渡す — 次の publish を待つと hardware 等の
+    // snapshot 依存 step が空のまま表示される (実機検証で検出)。
+    const state = this.controller.store.getState();
+    this.wizard.onSnapshot({
+      models: state.sync.models,
+      jobs: state.sync.jobs,
+      hardware: state.sync.hardware,
+      runtime: state.sync.runtime,
+    });
   }
 
   closeWizard() {
@@ -296,7 +305,12 @@ export class ModelManagerApp {
     this.controller.dispose();
     this.runtimeController.dispose();
     this.testConsole?.dispose();
+    // close でも overlay holder を除去する — dispose だけだと無反応な表示残骸が残る
+    // (実機検証で検出)。wizard state snapshot は localStorage に残るので reopen で
+    // step と job が復元される (#81 の復元要件)。
     this.wizard?.dispose();
+    this.wizardOverlayHolder?.remove?.();
+    this.wizardOverlayHolder = null;
     this.wizard = null;
     this.removeModelDialog.close();
     this.repairDialog.close();
