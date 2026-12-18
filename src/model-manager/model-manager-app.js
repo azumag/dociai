@@ -276,12 +276,17 @@ export class ModelManagerApp {
     // wizard は shell 直下に mount する — contentRoot 配下だと snapshot event による
     // 全再描画で download 進行中に破棄されてしまうため。
     this.root.appendChild(holder);
+    this.wizardOverlayHolder = holder;
     this.wizard.mount(holder);
   }
 
   closeWizard() {
     if (!this.wizard) return;
     this.wizard.dispose();
+    // overlay holder 自体も取り除く — dispose だけでは DOM 上に残り、見た目上 wizard が
+    // 閉じない (実機検証で検出された blocker)。
+    this.wizardOverlayHolder?.remove?.();
+    this.wizardOverlayHolder = null;
     // completed/cancelled の snapshot は残さない — 次回起動は最初から。
     try { globalThis.localStorage?.removeItem("modelManagerWizard"); } catch { /* best-effort */ }
     this.wizard = null;

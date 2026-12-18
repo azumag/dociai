@@ -287,3 +287,31 @@ test("wizard: HF token section renders status and wires save/remove via secrets 
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(calls.filter((c) => c[0] === "remove"), [["remove", "local-llm.huggingface-token"]]);
 });
+
+test("wizard: onSnapshot re-renders snapshot-dependent steps after mount (regression)", async () => {
+  // 実機検出 bug: mount 直後は props 無しで描画され、onSnapshot が snapshot を保持
+  // しないまま download/test のみ再描画していたため、hardware/recommendation が空に
+  // なっていた。onSnapshot 後に hardware 情報と候補が描画されることを固定する。
+  const wizard = createFirstRunWizard({ bridge: makeBridge(), document: globalThis.document });
+  const container = new FakeElement("div");
+  container.replaceChildren(wizard.render({}));
+  wizard.mount(container);
+  assert.ok(!collectText(container.children[0]).includes("CPU"), "pre-snapshot render has no hardware data");
+  wizard.onSnapshot(makeSnapshot());
+  const text = collectText(container.children[0]);
+  assert.ok(text.includes("CPU: 8 コア"), "hardware step reflects snapshot after onSnapshot");
+  wizard.machine.next();
+  wizard.onSnapshot(makeSnapshot());
+  const rec = collectText(container.children[0]);
+  assert.ok(rec.includes("Good Model"), "recommendation candidates appear after snapshot");
+});
+
+test("wizard: download progress syncs from snapshot jobs after reopen-restore", () => {
+  const wizard = createFirstRunWizard({ bridge: makeBridge(), document: globalThis.document });
+  wizard.machine.next(); wizard.machine.selectModel("good"); wizard.machine.next(); wizard.machine.next();
+  const container = new FakeElement("div");
+  container.replaceChildren(wizard.render({}));
+  wizard.mount(container);
+  wizard.onSnapshot(makeSnapshot({ jobs: [{ id: "job-1", displayName: "Good", fileName: "g.gguf", state: "downloading", bytesDownloaded: 750, expectedSizeBytes: 1000, createdAt: "", catalogModelId: "good", updatedAt: "2026-01-01T00:00:00Z" }] }));
+  assert.ok(collectText(container.children[0]).includes("75%"), "progressbar syncs from snapshot job");
+});

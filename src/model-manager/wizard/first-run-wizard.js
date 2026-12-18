@@ -367,13 +367,17 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
   }
 
   let container = null;
+  // 最新 snapshot は onSnapshot で保持する — mount 直後は props 無しで描画されるため、
+  // 保持しないと snapshot 依存の step (hardware/recommendation/download) が永久に空に
+  // なる (実機検証で検出された blocker)。
+  let latestSnapshot = null;
   function rerender() {
     if (!container || disposed) return;
-    container.replaceChildren(render(render.lastProps ?? {}));
+    container.replaceChildren(render({ snapshot: latestSnapshot }));
   }
 
   function render(props) {
-    render.lastProps = props;
+    if (props?.snapshot) latestSnapshot = props.snapshot;
     const root = el("div");
     root.className = "first-run-wizard";
     root.setAttribute("data-wizard-step", machine.step);
@@ -406,7 +410,10 @@ export function createFirstRunWizard({ bridge, document, restore = null, onSnaps
     // 同じ経路 — restore snapshot + 最新 snapshot の両方で状態が決まる)。
     onSnapshot(snapshot) {
       if (disposed) return;
-      if (machine.step === "download" || machine.step === "test") rerender();
+      latestSnapshot = snapshot;
+      // download/test 以外の step でも再描画する — hardware 情報や recommendation 候補は
+      // snapshot 依存であり、初回 mount 時に snapshot が間に合わない場合があるため。
+      rerender();
     },
     dispose() {
       disposed = true;
