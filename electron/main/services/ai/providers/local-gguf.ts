@@ -8,6 +8,7 @@
 import type { AiMessage } from "../../../../shared/services/ai-contract";
 import { ServiceError } from "../../service-error";
 import type { LocalLlmService } from "../../local-llm/local-llm-service";
+import { trimMessagesToTokenBudget } from "./local-context-trimmer";
 
 type ChatOptions = {
   maxTokens: number;
@@ -62,6 +63,21 @@ export async function localGgufChat(
     throw new ServiceError("UNAVAILABLE", "local runtime is generating; retry shortly", { serviceId: config.id, retryable: true });
   }
 
+  // #48 token budget: 常駐 model の正確な contextSize と tokenizer で prompt を budget 内へ
+  // 収める。renderer 側の文字数近似 trimming (context-builder) は provider 非依存のまま残し、
+  // ここでは最終的な overflow 保証だけを行う — 小さい context の local model では文字数近似は
+  // 日本語 prompt で容易に overflow するため。tokenize は同期かつ純粋関数なので呼び出しは安い。
+  const readyState = runtime.getState();
+  const contextSize = readyState.status === "ready" || readyState.status === "generating" ? readyState.model.contextSize : null;
+  const tokenize = (text: string) => runtime.tokenize(text) ?? Math.ceil(text.length / 1.5);
+  let effectiveMessages = messages;
+  if (contextSize !== null) {
+    // reserve: 応用生成分 (maxTokens) + chat template の overhead 余裕。template 非対称分は
+    // 小さい model ほど致命的なので保守的に取る。
+    const budgetTokens = Math.max(256, contextSize - options.maxTokens - 64);
+    effectiveMessages = trimMessagesToTokenBudget(messages, budgetTokens, tokenize).messages;
+  }
+
   // cancel 配線 — handle の abort を runtime.cancel へ橋渡しする。
   const onAbort = () => { runtime.cancel(requestId); };
   if (signal.aborted) {
@@ -74,7 +90,7 @@ export async function localGgufChat(
     let metrics: { promptTokens?: number; generatedTokens?: number } | null = null;
     for await (const event of runtime.generate({
       modelId: config.model,
-      messages: messages.map((message) => ({ role: message.role, content: typeof message.content === "string" ? message.content : JSON.stringify(message.content) })),
+      messages: effectiveMessages.map((message) => ({ role: message.role, content: typeof message.content === "string" ? message.content : JSON.stringify(message.content) })),
       maxTokens: options.maxTokens,
       ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     }, context)) {
