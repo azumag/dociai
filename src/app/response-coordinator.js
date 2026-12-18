@@ -50,7 +50,7 @@ export class ResponseCoordinator {
           message: buildOutputLimitWarning(result.finishReason, persona.connector),
         });
       }
-      this.dispatch({ type: "response-final", persona, triggerId, text: result.text });
+      this.dispatch({ type: "response-final", persona, triggerId, text: result.text, usage: result.usage ?? null });
       this.publish("reply", { personaId: persona.id, personaName: persona.name, text: result.text, time: Date.now() });
       // preserve: AI応答もコメントと同様、待機時間・キュー上限による自動破棄をしない (issue #285)。
       this.speechQueue.enqueue({ personaId: persona.id, personaName: persona.name, text: result.text, voice: persona.voice, preserve: true });
