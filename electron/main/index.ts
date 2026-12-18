@@ -25,6 +25,8 @@ import { CaptureService } from "./services/capture/capture-service";
 import { installDisplayMediaHandler } from "./services/capture/display-media-handler";
 import { ModelRepository } from "./services/local-llm/models/model-repository";
 import { ModelManagerSnapshotService } from "./services/local-llm/model-manager-snapshot-service";
+import { LocalLlmService } from "./services/local-llm/local-llm-service";
+import { LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE } from "../shared/local-llm/events";
 import { NativeLoader } from "./services/local-llm/native-loader";
 import { HardwareProfileService, createNativeLoaderGpuProbe } from "./services/local-llm/planning/hardware-profile-service";
 import { TranslationService } from "./services/translation/translation-service";
@@ -197,10 +199,34 @@ if (!hasLock) {
     // #48 wires the runtime), so this is safe to construct unconditionally.
     const nativeLoader = new NativeLoader();
     const hardwareProfileService = new HardwareProfileService({ probeGpu: createNativeLoaderGpuProbe(nativeLoader) });
+    // #45 runtime wiring: the inference service is constructed at startup but initialize()
+    // (a capability probe, never a model load) only runs when the first runtime IPC arrives —
+    // app startup stays cheap and a missing native addon degrades to NATIVE_UNAVAILABLE
+    // responses instead of a boot failure.
+    const localLlmRuntime = new LocalLlmService({
+      modelRepository,
+      nativeLoader,
+      emitLoadProgress: (event) => controller?.emitToConsole(LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE, event),
+    });
     const modelManagerSnapshotService = new ModelManagerSnapshotService({
       modelRepository,
       hardwareProfileService,
       emit: (type, event) => controller?.emitToConsole(type, event),
+      getRuntimeSummary: async () => {
+        // initialize() is an idempotent capability probe (never a model load) — without it the
+        // summary would report the constructor's provisional unavailable forever, disagreeing
+        // with the capabilities IPC (which initializes on first call). smoke.mjs pins the
+        // agreement of these two surfaces.
+        await localLlmRuntime.initialize();
+        const capabilities = localLlmRuntime.getCapabilities();
+        if (!capabilities.available) return { available: false };
+        const state = localLlmRuntime.getState();
+        return {
+          available: true,
+          status: state.status,
+          modelId: state.status === "ready" || state.status === "generating" ? state.model.modelId : null,
+        };
+      },
     });
     modelRepository.onDidChange(() => modelManagerSnapshotService.notifyChanged("discrete"));
 
@@ -325,9 +351,10 @@ if (!hasLock) {
       log: (message, fields) => console.error(`[dociai:twitch-composition] ${message}`, fields ?? {}),
     });
     await twitchComposition.initialize();
-    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, modelManagerSnapshots: modelManagerSnapshotService, translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
+    const unregisterIpcHandlers = registerIpcHandlers({ controller, paths, configRepository, secretStore, aiService, feedService, newsSourceService, newsSearchService, wikipediaService, topicService, speechService, twitchService, twitchComposition, shortcutService, captureService, modelRepository, modelManagerSnapshots: modelManagerSnapshotService, localLlmRuntime, emitToConsole: (type, payload) => controller?.emitToConsole(type, payload), translationService, translationModelRepository, captionSession, overlayAssetService, overlayAssetUrlResolver, streamEventBus, updateService, buildInfo, devServerUrl });
     app.once("before-quit", unregisterIpcHandlers);
     app.once("before-quit", () => aiService.dispose());
+    app.once("before-quit", () => localLlmRuntime.dispose());
     app.once("before-quit", () => feedService.dispose());
     app.once("before-quit", () => newsSourceService.dispose());
     app.once("before-quit", () => newsSearchService.dispose());

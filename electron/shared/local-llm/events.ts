@@ -30,3 +30,10 @@ export type GenerationEvent =
   | { type: "done"; requestId: string; text: string; metrics: GenerationMetrics; at: number }
   | { type: "cancelled"; requestId: string; at: number }
   | { type: "error"; requestId: string; error: LocalLlmErrorShape; at: number };
+
+/** APP_EVENT type for streamed GenerationEvents (#45 runtime wiring). Each event carries its
+ * requestId; exactly one terminal event ("done"/"cancelled"/"error") ends a request's stream. */
+export const LOCAL_LLM_GENERATION_EVENT_TYPE = "localLlm:runtime:generation";
+
+/** APP_EVENT type for load() phase progress events. */
+export const LOCAL_LLM_LOAD_PROGRESS_EVENT_TYPE = "localLlm:runtime:load-progress";
