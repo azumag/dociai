@@ -5,7 +5,7 @@ import type { FeedFetchInput, FeedFetchResponse } from "./services/feed-contract
 import type { ArticleFetchInput, ArticleFetchResponse } from "./services/news-source-contract";
 import type { NewsSearchInput, NewsSearchResponse, WikipediaSearchInput, WikipediaSearchResponse } from "./services/news-research-contract";
 import type { TopicCompleteInput, TopicFetchInput, TopicFetchResponse } from "./services/topic-contract";
-import type { CatalogListResult, DownloadJobRecord, DownloadStartInput, ImportBeginResult, ImportCommitResult, InstalledListResult, InstalledModelEntry } from "./local-llm/model-contract";
+import type { CatalogListResult, DownloadJobRecord, DownloadStartInput, ImportBeginResult, ImportCommitResult, InstalledListResult, InstalledModelEntry, QuarantineListResult, RemovalApplyInput, RemovalApplyResult, RemovalPreviewResult, RepairApplyResult, RepairScanResult} from "./local-llm/model-contract";
 import type { TranslateInput, TranslateResult, TranslationStatus, NativeRuntimeProbeResult, TranslationWorkerProbeResult } from "./services/translation-contract";
 import type { InstalledTranslationModel, TranslationModelStatus } from "./services/translation-model-contract";
 import type { CaptionStatus } from "./services/caption-contract";
@@ -135,6 +135,19 @@ export type DociaiApi = {
       retry(jobId: string): Promise<Result<DownloadJobRecord>>;
       list(): Promise<Result<{ jobs: DownloadJobRecord[] }>>;
       status(jobId: string): Promise<Result<{ job: DownloadJobRecord | null }>>;
+    };
+    removal: {
+      preview(modelId: string): Promise<Result<RemovalPreviewResult | { error: string }>>;
+      apply(input: RemovalApplyInput): Promise<Result<RemovalApplyResult>>;
+    };
+    repair: {
+      scan(options?: { verifyHashes?: boolean }): Promise<Result<RepairScanResult>>;
+      apply(input: { confirmToken: string; issueIds: string[] }): Promise<Result<RepairApplyResult | { error: string }>>;
+    };
+    quarantine: {
+      list(): Promise<Result<QuarantineListResult>>;
+      restore(quarantineId: string): Promise<Result<{ restored: true; restoredTo: string } | { restored: false; reason: string }>>;
+      purge(quarantineId: string): Promise<Result<{ purged: boolean; reason?: string }>>;
     };
   };
   translation: {

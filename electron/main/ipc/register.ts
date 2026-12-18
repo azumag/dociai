@@ -295,6 +295,33 @@ export function registerIpcHandlers(options: RegisterOptions): () => void {
   register(CHANNELS.LOCAL_LLM_DOWNLOAD_RETRY, (event, input) => options.modelRepository.retryDownload(expectString(input, "jobId", 256)), options);
   register(CHANNELS.LOCAL_LLM_DOWNLOAD_LIST, async (event, input) => { expectNoInput(input); return { jobs: await options.modelRepository.listDownloads() }; }, options);
   register(CHANNELS.LOCAL_LLM_DOWNLOAD_STATUS, async (event, input) => ({ job: await options.modelRepository.getDownload(expectString(input, "jobId", 256)) }), options);
+  // #77 removal/repair. preview/scan issue short-lived confirm tokens and never mutate;
+  // apply endpoints re-validate everything server-side, so the renderer can never drive a
+  // destructive operation directly — the worst a malformed input produces is a rejected token.
+  register(CHANNELS.LOCAL_LLM_REMOVE_PREVIEW, (event, input) => options.modelRepository.previewModelRemoval(expectString(input, "modelId", 256)), options);
+  register(CHANNELS.LOCAL_LLM_REMOVE_APPLY, (event, input) => {
+    const payload = expectRecord(input, "removal apply input");
+    return options.modelRepository.applyModelRemoval({
+      modelId: expectString(payload.modelId, "modelId", 256),
+      confirmToken: expectString(payload.confirmToken, "confirmToken", 256),
+      ...(payload.force === true ? { force: true } : {}),
+    });
+  }, options);
+  register(CHANNELS.LOCAL_LLM_REPAIR_SCAN, (event, input) => {
+    if (input === undefined || input === null) return options.modelRepository.scanRepair();
+    const payload = expectRecord(input, "repair scan options");
+    return options.modelRepository.scanRepair({ verifyHashes: payload.verifyHashes !== false });
+  }, options);
+  register(CHANNELS.LOCAL_LLM_REPAIR_APPLY, (event, input) => {
+    const payload = expectRecord(input, "repair apply input");
+    if (!Array.isArray(payload.issueIds) || payload.issueIds.length > 256 || !payload.issueIds.every((id) => typeof id === "string" && id.length <= 64)) {
+      throw new PublicIpcError("INVALID_INPUT", "issueIdsは文字列配列で指定してください");
+    }
+    return options.modelRepository.applyRepair({ confirmToken: expectString(payload.confirmToken, "confirmToken", 256), issueIds: payload.issueIds as string[] });
+  }, options);
+  register(CHANNELS.LOCAL_LLM_QUARANTINE_LIST, async (event, input) => { expectNoInput(input); return { entries: await options.modelRepository.listQuarantine() }; }, options);
+  register(CHANNELS.LOCAL_LLM_QUARANTINE_RESTORE, (event, input) => options.modelRepository.restoreQuarantine(expectString(input, "quarantineId", 256)), options);
+  register(CHANNELS.LOCAL_LLM_QUARANTINE_PURGE, (event, input) => options.modelRepository.purgeQuarantine(expectString(input, "quarantineId", 256)), options);
   register(CHANNELS.TRANSLATION_TRANSLATE, (event, input) => options.translationService.translate(parseTranslateInput(input)), options);
   register(CHANNELS.TRANSLATION_CANCEL, (event, input) => ({ cancelled: options.translationService.cancel(expectString(input, "requestId", 256)) }), options);
   register(CHANNELS.TRANSLATION_STATUS, (event, input) => { expectNoInput(input); return options.translationService.status(); }, options);

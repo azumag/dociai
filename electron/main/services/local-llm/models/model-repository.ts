@@ -10,6 +10,10 @@ import { DownloadJobStore } from "./download-job-store";
 import { ModelDownloadService } from "./model-download-service";
 import type { ModelDownloadDeps } from "./model-download-service";
 import { loadBundledCatalog } from "./catalog-loader";
+import { ModelReferenceIndex } from "./model-reference-index";
+import { ModelRemovalService } from "./model-removal-service";
+import { QuarantineManager } from "./quarantine-manager";
+import { RegistryRepairService } from "./registry-repair";
 import { assertRealPathWithinModelsDir, resolveWithinModelsDir } from "./model-paths";
 import type { SecretStore } from "../../../../shared/secret-contract";
 import type {
@@ -21,6 +25,12 @@ import type {
   ImportCommitResult,
   InstalledListResult,
   InstalledModelEntry,
+  QuarantineEntry,
+  RemovalApplyInput,
+  RemovalApplyResult,
+  RemovalPreviewResult,
+  RepairApplyResult,
+  RepairScanResult,
 } from "../../../../shared/local-llm/model-contract";
 
 const SERVICE_ID = "local-llm";
@@ -31,12 +41,22 @@ export type ModelRepositoryOptions = {
   chooseFile: () => Promise<string | null>;
   secretStore: SecretStore;
   emitDownloadProgress?: (event: DownloadProgressEvent) => void;
+  /** #77 removal/repair wiring. getPublicConfig feeds the reference scan; when absent the scan
+   * simply finds no config references (correct pre-#48, since nothing can reference a local
+   * model yet). The runtime hooks stay unwired until the inference runtime (#45) is integrated
+   * into the app lifecycle — the services treat their absence as "no runtime usage". */
+  getPublicConfig?: () => Promise<Record<string, unknown>>;
+  inspectRuntime?: (modelId: string) => Promise<{ active: boolean; state: string }>;
+  forceUnloadModel?: (modelId: string) => Promise<void>;
 };
 
 export class ModelRepository {
   readonly registry: InstalledRegistry;
   readonly localImport: LocalImportService;
   readonly downloads: ModelDownloadService;
+  readonly quarantine: QuarantineManager;
+  readonly removal: ModelRemovalService;
+  readonly repair: RegistryRepairService;
   readonly #modelsDir: string;
   readonly #catalogFile: string;
 
@@ -53,6 +73,55 @@ export class ModelRepository {
       jobsBackupFile: path.join(options.modelsDir, "download-jobs.json.bak"),
     });
     this.downloads = new ModelDownloadService(options.modelsDir, jobStore, this.registry, options.secretStore, options.emitDownloadProgress ?? (() => {}), downloadDeps);
+    this.quarantine = new QuarantineManager(options.modelsDir);
+    const referenceIndex = new ModelReferenceIndex({
+      getPublicConfig: options.getPublicConfig ?? (async () => ({})),
+      ...(options.inspectRuntime ? { inspectRuntime: options.inspectRuntime } : {}),
+    });
+    this.removal = new ModelRemovalService(options.modelsDir, this.registry, referenceIndex, this.quarantine, {
+      ...(options.forceUnloadModel ? { forceUnload: options.forceUnloadModel } : {}),
+    });
+    this.repair = new RegistryRepairService(options.modelsDir, this.registry, this.quarantine, {
+      listDownloadJobs: () => this.downloads.list(),
+    });
+  }
+
+  /** Startup housekeeping for #77: reclassify interrupted downloads (#76) AND purge quarantined
+   * files whose retention has expired. Quarantine purge is retention-gated, never automatic for
+   * anything still within the window — the operator always has the full retention period to
+   * notice a mistaken removal and restore it. */
+  async initializeMaintenance(): Promise<{ resumed: string[]; failed: string[]; reconciled: string[]; quarantinePurged: number }> {
+    const downloads = await this.downloads.recoverOnStartup();
+    const quarantinePurged = await this.quarantine.purgeExpired().catch(() => 0);
+    return { ...downloads, quarantinePurged };
+  }
+
+  previewModelRemoval(modelId: string): Promise<RemovalPreviewResult | { error: string }> {
+    return this.removal.previewRemoval(modelId);
+  }
+
+  applyModelRemoval(input: RemovalApplyInput): Promise<RemovalApplyResult> {
+    return this.removal.applyRemoval(input);
+  }
+
+  scanRepair(options: { verifyHashes?: boolean } = {}): Promise<RepairScanResult> {
+    return this.repair.scan(options);
+  }
+
+  applyRepair(input: { confirmToken: string; issueIds: string[] }): Promise<RepairApplyResult | { error: string }> {
+    return this.repair.applyRepair(input);
+  }
+
+  listQuarantine(): Promise<QuarantineEntry[]> {
+    return this.quarantine.list();
+  }
+
+  restoreQuarantine(quarantineId: string) {
+    return this.quarantine.restore(quarantineId, this.#modelsDir);
+  }
+
+  purgeQuarantine(quarantineId: string) {
+    return this.quarantine.purge(quarantineId);
   }
 
   /** Reclassifies any download job left mid-flight by an unclean shutdown into resumable/cleanup

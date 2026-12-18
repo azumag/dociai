@@ -180,11 +180,18 @@ if (!hasLock) {
       chooseFile: chooseGgufFile,
       secretStore,
       emitDownloadProgress: (event) => controller?.emitToConsole("local-llm:download:progress", event),
+      // #77: removal preview scans the public config for connector/persona references to the
+      // model id. Secrets never enter this scan — getPublic() is the same secret-free projection
+      // the renderer receives. Runtime usage hooks stay unwired until #45's inference runtime is
+      // integrated into the app lifecycle (the services treat their absence as "no runtime use").
+      getPublicConfig: async () => (await configRepository.getPublic()).config as Record<string, unknown>,
     });
     // Reclassifies any download job an unclean shutdown left mid-flight into resumable/cleanup
     // candidates (#76) before any IPC request can observe a stale "downloading" job with no
     // active controller behind it.
-    await modelRepository.initializeDownloads();
+    // #77: initializeMaintenance is the #76 download recovery PLUS the retention-gated
+    // quarantine purge — both are once-at-startup housekeeping that must finish before IPC.
+    await modelRepository.initializeMaintenance();
     // issue #257 Phase 3 (#262): 翻訳モデルの導入・削除・checksum検証。既存のGGUFモデル群
     // (modelRepository, paths.modelsDir) とは明確に分離した専用ディレクトリ・専用catalogを持つ。
     const translationModelsDir = path.join(paths.cacheDir, "translation-models");
