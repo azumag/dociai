@@ -123,8 +123,13 @@ function handleResponseAction(action) {
   if (action.type === "response-started") { state.thinking.add(persona.id); renderTally(); renderPersonas(); }
   if (action.type === "response-debug") { state.lastDebug = { personaName: persona.name, debugText: action.debugText, at: new Date() }; renderDebug(); }
   if (action.type === "response-warning") logEvent(`「${persona.name}」: ${action.message}`, "warn");
-  if (action.type === "response-final") appendReply({ persona, text: action.text, triggerId: action.triggerId, usage: action.usage ?? null });
-  if (action.type === "response-error") appendReply({ persona, error: scrub(action.error.message), triggerId: action.triggerId });
+  // issue #48 streaming UI: partial は確定行と置き換わる暫定表示。final/error では確定行が
+  // 別途 append されるので partial を除去し、finish 時点で残っていれば (cancel/generation
+  // 変更で確定行が来ない経路) 停止表示へ遷移させる。
+  if (action.type === "response-partial") consoleView.upsertPartialReply({ key: action.requestId, personaName: persona.name, color: personaColor(persona.id), text: action.text, triggerId: action.triggerId, time: hhmmss() });
+  if (action.type === "response-final") { if (action.requestId) consoleView.settlePartialReply(action.requestId, "final"); appendReply({ persona, text: action.text, triggerId: action.triggerId, usage: action.usage ?? null }); }
+  if (action.type === "response-error") { if (action.requestId) consoleView.settlePartialReply(action.requestId, "error"); appendReply({ persona, error: scrub(action.error.message), triggerId: action.triggerId }); }
+  if (action.type === "response-finished" && action.requestId) consoleView.settlePartialReply(action.requestId, "stopped");
   if (action.type === "response-finished" && appRuntime.isCurrent(action.generation)) { state.thinking.delete(persona.id); renderTally(); renderPersonas(); }
 }
 

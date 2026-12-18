@@ -17,6 +17,55 @@ export class ConsoleView {
     log.prepend(li);
     while (log.children.length > 200) log.lastChild.remove();
   }
+  // NodeList には .find がない (実DOM) ので iteration で探す — fake DOM の array 返しに
+  // 寄せたテストだけ通る実装を避ける。
+  #findPartial(key) {
+    for (const li of this.element("#reply-log").querySelectorAll("li")) {
+      if (li.dataset?.partialKey === key) return li;
+    }
+    return null;
+  }
+
+  // issue #48 streaming UI: 生成中の partial reply を keyed に upsert する。key は requestId。
+  // token batch ごとに呼ばれても同じ li を更新するだけなので DOM コストは確定行と同じオーダー。
+  upsertPartialReply(model) {
+    const existing = this.#findPartial(model.key);
+    const time = existing?.dataset.partialTime ?? model.time;
+    if (existing) existing.remove();
+    const li = this.document.createElement("li");
+    li.dataset.partialKey = model.key;
+    li.dataset.partialTime = time;
+    li.className = "reply-partial";
+    const head = this.document.createElement("div");
+    head.className = "reply-head";
+    head.innerHTML = `<span class="persona-name"></span><span class="time">${time}</span><span>trigger: ${model.triggerId}</span><span class="partial-indicator">生成中…</span>`;
+    head.querySelector(".persona-name").textContent = model.personaName;
+    head.querySelector(".persona-name").style.setProperty("color", model.color);
+    const body = this.document.createElement("div");
+    body.className = "reply-text";
+    body.textContent = model.text;
+    li.append(head, body);
+    const log = this.element("#reply-log");
+    log.prepend(li);
+  }
+
+  // 生成終了時の後始末: mode "final"/"error" は確定行が別途 append されるので partial を
+  // 除去するだけ。"stopped" は cancel/generation 変更で確定行が来ない経路 — 行を残して
+  // 停止状態を表示する (issue #48 「cancel時はpartial表示を停止に遷移」)。
+  settlePartialReply(key, mode) {
+    const existing = this.#findPartial(key);
+    if (!existing) return false;
+    if (mode === "stopped") {
+      const indicator = existing.querySelector(".partial-indicator");
+      if (indicator) indicator.textContent = "停止";
+      existing.className = "reply-partial reply-partial-stopped";
+      delete existing.dataset.partialKey;
+      return true;
+    }
+    existing.remove();
+    return true;
+  }
+
   appendReply(model) {
     const li = this.document.createElement("li");
     li.className = `reply-item${model.error ? " is-error" : ""}`;

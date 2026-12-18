@@ -113,3 +113,36 @@ test("appendReply renders no metrics line when usage is null or on error", () =>
   view.appendReply({ personaName: "P", color: "#fff", error: "失敗", triggerId: "t1", time: "12:00:00", usage: { totalTokens: 5 } });
   assert.equal(findMetrics(replyLog.children[0]), null, "error rows never show metrics");
 });
+
+test("partial reply upserts by key, settles on final/error, and stops in place on cancel (#48)", () => {
+  const { view, replyLog } = setup();
+  view.upsertPartialReply({ key: "r1", personaName: "P", color: "#fff", text: "途中", triggerId: "t1", time: "12:00:00" });
+  assert.equal(replyLog.children.length, 1);
+  assert.equal(replyLog.children[0].dataset.partialKey, "r1");
+  assert.ok(replyLog.children[0].descendants().some((d) => d.textContent === "生成中…"), "generating indicator shown");
+
+  // 同じ key の upsert は行を増やさず本文を更新する
+  view.upsertPartialReply({ key: "r1", personaName: "P", color: "#fff", text: "途中まで生成", triggerId: "t1", time: "12:00:01" });
+  assert.equal(replyLog.children.length, 1);
+  const body = replyLog.children[0].descendants().find((d) => d.className === "reply-text");
+  assert.equal(body.textContent, "途中まで生成");
+  // 初回の時刻を保持する
+  assert.equal(replyLog.children[0].dataset.partialTime, "12:00:00");
+
+  // final settle は partial を除去する
+  assert.equal(view.settlePartialReply("r1", "final"), true);
+  assert.equal(replyLog.children.length, 0);
+  assert.equal(view.settlePartialReply("r1", "final"), false, "settled twice is a no-op");
+});
+
+test("settlePartialReply stopped keeps the row and marks it 停止", () => {
+  const { view, replyLog } = setup();
+  view.upsertPartialReply({ key: "r2", personaName: "P", color: "#fff", text: "途中", triggerId: "t1", time: "12:00:00" });
+  assert.equal(view.settlePartialReply("r2", "stopped"), true);
+  assert.equal(replyLog.children.length, 1, "stopped row stays visible");
+  assert.equal(replyLog.children[0].dataset.partialKey, undefined, "no longer a live partial");
+  assert.ok(replyLog.children[0].descendants().some((d) => d.textContent === "停止"), "停止 indicator shown");
+  // 後続の upsert は新しい行になる (stopped 行を更新しない)
+  view.upsertPartialReply({ key: "r2", personaName: "P", color: "#fff", text: "x", triggerId: "t1", time: "12:00:01" });
+  assert.equal(replyLog.children.length, 2);
+});

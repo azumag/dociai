@@ -108,6 +108,12 @@ export async function loadNewsHistoryThroughElectron(kind = "news") { return glo
 export async function saveNewsHistoryThroughElectron(records, kind = "news") { return globalThis.dociai.newsHistory.save({ kind, records }); }
 export function subscribeStreamEventsThroughElectron(listener) { return globalThis.dociai.events.subscribe("stream-event", listener); }
 
+// issue #48 streaming UI: AiService の token イベント ("ai:token") — main が chat 完走前に
+// push する streaming token を renderer の connector へ橋渡しする購読ヘルパ。requestId で
+// caller 自身の応答だけを選ぶのは呼び出し側 (src/connectors.js) の責務。
+export function hasElectronAiTokenEvents() { return typeof globalThis.dociai?.events?.subscribe === "function"; }
+export function subscribeAiTokensThroughElectron(listener) { return globalThis.dociai.events.subscribe("ai:token", listener); }
+
 // Auto-update (macOS-only for now — electron/main/services/update/update-service.ts). `dociai.update`
 // always exists in Electron (it's part of DociaiApi), but is only ever functionally wired up (i.e.
 // backed by a real electron-updater instance rather than an idle no-op) on a packaged macOS build —

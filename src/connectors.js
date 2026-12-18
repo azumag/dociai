@@ -6,7 +6,7 @@
 //   connector.describe() -> { id, provider, model, apiKeyMasked }
 
 import { maskApiKey } from "./security.js";
-import { cancelElectronAiRequest, chatThroughElectron, hasElectronAiService, searchThroughElectron } from "./platform/electron-services.js";
+import { cancelElectronAiRequest, chatThroughElectron, hasElectronAiService, hasElectronAiTokenEvents, searchThroughElectron, subscribeAiTokensThroughElectron } from "./platform/electron-services.js";
 
 const BASE_URLS = {
   openai: "https://api.openai.com/v1",
@@ -172,6 +172,17 @@ class ElectronMainConnector {
   async chat(messages, opts = {}) {
     const requestId = opts.requestId ?? `renderer-${Date.now()}-${++this.#sequence}`;
     if (opts.signal?.aborted) throw cancelledError(this.id);
+    // issue #48 streaming: `stream: true` + onToken 指定時は main の "ai:token" push を
+    // この requestId の token だけに絞って caller の onToken へ橋渡しする。購読は chat
+    // invoke より先に張る — 逆順だと最初の token が subscription 確立前に main から
+    // 飛んで取りこぼす。token のバッチング/DOM 更新頻度の制御は consumer (boot.js) 側。
+    let unsubscribeTokens = null;
+    if (opts.stream === true && typeof opts.onToken === "function" && hasElectronAiTokenEvents()) {
+      unsubscribeTokens = subscribeAiTokensThroughElectron((event) => {
+        if (event?.requestId !== requestId || typeof event.text !== "string" || !event.text) return;
+        try { opts.onToken(event.text); } catch { /* consumer 側の例外で streaming を止めない */ }
+      });
+    }
     const response = chatThroughElectron({
       connectorId: this.id,
       messages,
@@ -187,7 +198,7 @@ class ElectronMainConnector {
       const cancel = () => { void cancelElectronAiRequest(requestId); reject(cancelledError(this.id)); };
       opts.signal?.addEventListener("abort", cancel, { once: true });
       response.then(resolve, reject).finally(() => opts.signal?.removeEventListener("abort", cancel));
-    });
+    }).finally(() => { unsubscribeTokens?.(); });
     if (result?.ok) return result.value;
     const error = result?.error ?? { code: "UNKNOWN", message: "Main processから応答を取得できませんでした" };
     throw new ConnectorError(`${this.id}: ${error.message}`, {
