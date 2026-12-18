@@ -1,0 +1,175 @@
+// Model Manager の dialog shell (#80)。twitch-ui/views/overview.js と同じパターン:
+// console page 内の <dialog> に mount し、開閉に合わせて controller の同期を開始/解除する。
+//  - open(): showModal + controller.start() — 再表示時は必ず Main の最新 snapshot へ
+//    再同期する (issue: "window再表示時にMainの最新stateへ同期する")。
+//  - close: controller.dispose() — listener を解除する。Main 側の job (download等) は
+//    window/dialog の生死と無関係に継続する (issue: "window close時にlistenerを解除し
+//    Main jobは継続")。
+import { createModelManagerController } from "./model-manager-controller.js";
+import { renderOverviewView } from "./views/overview.js";
+import { renderCatalogView } from "./views/catalog.js";
+import { renderInstalledView } from "./views/installed.js";
+
+const ROUTE_LABELS = Object.freeze({
+  overview: "概要",
+  catalog: "カタログ",
+  installed: "導入済み",
+});
+
+export class ModelManagerApp {
+  constructor(root, {
+    document = root?.ownerDocument ?? globalThis.document,
+    controller = null,
+    bridge = globalThis.dociai,
+  } = {}) {
+    this.root = root;
+    this.document = document;
+    this.controller = controller ?? createModelManagerController({ bridge });
+    this.unsubscribeStore = null;
+    this.contentRoot = null;
+    this.tabButtons = {};
+    if (!root || !document?.createElement) return;
+    this.#build();
+  }
+
+  #build() {
+    const document = this.document;
+    this.root.replaceChildren();
+
+    const header = document.createElement("div");
+    header.className = "model-manager-header";
+    const title = document.createElement("h2");
+    title.textContent = "モデルマネージャ";
+    header.appendChild(title);
+    // settings-ui.js と同じ close button パターン (Esc のみに依存しない)。
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "settings-close";
+    close.setAttribute("aria-label", "閉じる");
+    close.textContent = "×";
+    close.addEventListener("click", () => this.close());
+    header.appendChild(close);
+    this.root.appendChild(header);
+
+    // plain button の navigation bar にする。ARIA tabs pattern (role=tablist/tab) は
+    // arrow key の roving focus 等の実装を伴わない限り misuse であり、さらに document 内に
+    // 複数の tablist (settings dialog) があると document-level の [role="tab"] query が
+    // 衝突する (settings e2e が実際に壊れた)。
+    const tabs = document.createElement("div");
+    tabs.className = "model-manager-tabs";
+    for (const route of Object.keys(ROUTE_LABELS)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = ROUTE_LABELS[route];
+      button.addEventListener("click", () => this.controller.actions.navigate(route));
+      this.tabButtons[route] = button;
+      tabs.appendChild(button);
+    }
+    this.root.appendChild(tabs);
+
+    this.contentRoot = document.createElement("div");
+    this.contentRoot.className = "model-manager-content";
+    this.root.appendChild(this.contentRoot);
+
+    this.unsubscribeStore = this.controller.store.subscribe((state) => this.#render(state));
+    this.#render(this.controller.store.getState());
+  }
+
+  #render(state) {
+    for (const [route, button] of Object.entries(this.tabButtons)) {
+      button.setAttribute("aria-current", state.view.route === route ? "true" : "false");
+      button.classList.toggle("active", state.view.route === route);
+    }
+    if (!this.contentRoot) return;
+    // filter 入力のたびに全再描画するため、フォーカス中の要素は key で同一要素を特定して
+    // 再描画後に focus と caret を復元する。復元しないと1文字入力するごとに focus が
+    // 外れて連続入力できない (実機検証で確認された不具合)。
+    const activeElement = this.document.activeElement;
+    const focusKey = activeElement?.dataset?.mmKey ?? null;
+    const selection = focusKey && typeof activeElement.selectionStart === "number"
+      ? [activeElement.selectionStart, activeElement.selectionEnd]
+      : null;
+    this.contentRoot.replaceChildren();
+
+    // loading/empty/error/unavailable — issue が要求する4状態。empty は view 側が描画する
+    // (catalog が空 / filter 結果が空) ので、ここでは sync 状態だけを扱う。
+    if (state.sync.status === "loading") {
+      const loading = this.document.createElement("p");
+      loading.className = "muted";
+      loading.textContent = "モデル情報を読み込んでいます…";
+      this.contentRoot.appendChild(loading);
+      return;
+    }
+    if (state.sync.status === "unavailable") {
+      const unavailable = this.document.createElement("p");
+      unavailable.className = "muted";
+      unavailable.textContent = "この環境ではモデルマネージャを利用できません (Electron 版で開いてください)。";
+      this.contentRoot.appendChild(unavailable);
+      return;
+    }
+    if (state.sync.status === "error") {
+      const error = this.document.createElement("p");
+      error.className = "model-manager-error";
+      error.textContent = `モデル情報の読み込みに失敗しました: ${state.sync.error?.message ?? "不明なエラー"}`;
+      this.contentRoot.appendChild(error);
+      const retry = this.document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "再読み込み";
+      retry.addEventListener("click", () => {
+        // controller の started flag を経由しない再同期 — error 状態からの retry は
+        // 利用者の明示操作なので必ず fetch し直す。
+        this.controller.client.fetchSnapshot()
+          .then((snapshot) => { if (snapshot) this.controller.store.dispatch({ type: "snapshot-applied", snapshot }); })
+          .catch((cause) => this.controller.store.dispatch({ type: "snapshot-load-failed", message: cause?.message ?? "unknown error" }));
+      });
+      this.contentRoot.appendChild(retry);
+      return;
+    }
+
+    const viewProps = { state, actions: this.controller.actions };
+    if (state.view.route === "catalog") this.contentRoot.appendChild(renderCatalogView(viewProps));
+    else if (state.view.route === "installed") this.contentRoot.appendChild(renderInstalledView(viewProps));
+    else this.contentRoot.appendChild(renderOverviewView(viewProps));
+
+    if (state.sync.at) {
+      const stamp = this.document.createElement("p");
+      stamp.className = "muted model-manager-stamp";
+      stamp.textContent = `最終同期: ${state.sync.at}`;
+      this.contentRoot.appendChild(stamp);
+    }
+
+    if (focusKey) {
+      const restore = this.#findByKey(this.contentRoot, focusKey);
+      if (restore && typeof restore.focus === "function") {
+        restore.focus();
+        if (selection && typeof restore.setSelectionRange === "function" && restore.type !== "select-one") {
+          try { restore.setSelectionRange(selection[0], selection[1]); } catch { /* non-text input */ }
+        }
+      }
+    }
+  }
+
+  #findByKey(node, key) {
+    const stack = [...(node.children ?? [])];
+    while (stack.length) {
+      const current = stack.shift();
+      if (current?.dataset?.mmKey === key) return current;
+      stack.push(...(current.children ?? []));
+    }
+    return null;
+  }
+
+  open() {
+    if (!this.root) return;
+    if (typeof this.root.showModal === "function" && !this.root.open) this.root.showModal();
+    // 再表示のたびに再同期 — dispose() が started flag を戻すので、close→open の cycle では
+    // start() が subscribe と fetch を両方やり直す (issue: "window再表示時にMainの最新stateへ
+    // 同期する")。初回 open でも同じ経路。
+    void this.controller.start();
+  }
+
+  close() {
+    this.controller.dispose();
+    if (this.root?.open) this.root.close();
+  }
+}
