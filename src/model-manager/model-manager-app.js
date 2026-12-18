@@ -51,13 +51,15 @@ export class ModelManagerApp {
     header.appendChild(close);
     this.root.appendChild(header);
 
+    // plain button の navigation bar にする。ARIA tabs pattern (role=tablist/tab) は
+    // arrow key の roving focus 等の実装を伴わない限り misuse であり、さらに document 内に
+    // 複数の tablist (settings dialog) があると document-level の [role="tab"] query が
+    // 衝突する (settings e2e が実際に壊れた)。
     const tabs = document.createElement("div");
     tabs.className = "model-manager-tabs";
-    tabs.setAttribute("role", "tablist");
     for (const route of Object.keys(ROUTE_LABELS)) {
       const button = document.createElement("button");
       button.type = "button";
-      button.setAttribute("role", "tab");
       button.textContent = ROUTE_LABELS[route];
       button.addEventListener("click", () => this.controller.actions.navigate(route));
       this.tabButtons[route] = button;
@@ -75,7 +77,7 @@ export class ModelManagerApp {
 
   #render(state) {
     for (const [route, button] of Object.entries(this.tabButtons)) {
-      button.setAttribute("aria-selected", state.view.route === route ? "true" : "false");
+      button.setAttribute("aria-current", state.view.route === route ? "true" : "false");
       button.classList.toggle("active", state.view.route === route);
     }
     if (!this.contentRoot) return;
