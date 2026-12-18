@@ -2309,3 +2309,15 @@ body.obs.transparent { background: transparent; }
 .remove-model-dialog, .repair-preview-dialog { position: absolute; inset: 10% 5% auto; background: Canvas; border: 1px solid #888; border-radius: 6px; padding: 1rem; max-height: 75%; overflow-y: auto; z-index: 1; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
 .remove-warning { font-weight: 600; }
 .installed-row-actions { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
+
+/* #82 a11y: job progress semantics / narrow viewport / reduced motion */
+.job-progress { display: inline-block; width: 8rem; height: 0.6rem; border: 1px solid #888; border-radius: 3px; margin: 0 0.5rem; vertical-align: middle; }
+.job-progress.indeterminate { background: repeating-linear-gradient(45deg, transparent, transparent 4px, rgba(0,0,0,0.15) 4px, rgba(0,0,0,0.15) 8px); }
+@media (max-width: 420px) {
+  .model-manager-dialog .model-card-list { grid-template-columns: 1fr; }
+  .runtime-action-bar { flex-direction: column; align-items: stretch; }
+  .job-progress { width: 100%; margin: 0.25rem 0; display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-manager-dialog *, .model-manager-dialog *::before, .model-manager-dialog *::after { transition: none !important; animation: none !important; }
+}

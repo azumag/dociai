@@ -68,10 +68,14 @@ export function renderInstalledView({ state, actions }) {
     container.appendChild(list);
   }
 
-  // active job の進捗 — download job は model 行とは別に出す (catalogModelId の無い job が
-  // あるため)。行の表示は状態とバイト数のみ、partial path は出さない。
+  // job 一覧 — active (progressbar semantics + cancel/pause状態)、failed (retry 導線)、
+  // completed を分離する (#82: "active/failed/completed download job一覧を表示")。
+  // partial path 等の内部情報は出さない。terminal job は最新5件に絞る (履歴全体ではなく
+  // 「今何が起きているか」の画面なので)。
   const activeJobs = state.sync.jobs.filter((job) => ["queued", "downloading", "verifying", "installing", "paused"].includes(job.state));
-  if (activeJobs.length > 0) {
+  const failedJobs = state.sync.jobs.filter((job) => job.state === "failed").slice(-5);
+  const completedJobs = state.sync.jobs.filter((job) => job.state === "completed").slice(-5);
+  if (activeJobs.length + failedJobs.length + completedJobs.length > 0) {
     const section = document.createElement("section");
     const jobsHeading = document.createElement("h3");
     jobsHeading.textContent = "ジョブ";
@@ -80,8 +84,50 @@ export function renderInstalledView({ state, actions }) {
     list.className = "model-job-list";
     for (const job of activeJobs) {
       const item = document.createElement("li");
-      const percent = job.expectedSizeBytes > 0 ? Math.floor((job.bytesDownloaded / job.expectedSizeBytes) * 100) : 0;
-      item.textContent = `${job.displayName}: ${job.state} (${percent}%)`;
+      const indeterminate = !(job.expectedSizeBytes > 0);
+      const percent = indeterminate ? 0 : Math.floor((job.bytesDownloaded / job.expectedSizeBytes) * 100);
+      const label = document.createElement("span");
+      // total 不明時は indeterminate として % を出さない (#81 にも同じ規律がある)
+      label.textContent = `${job.displayName}: ${job.state}${indeterminate ? "" : ` (${percent}%)`}`;
+      item.appendChild(label);
+      const bar = document.createElement("span");
+      bar.className = "job-progress";
+      bar.setAttribute("role", "progressbar");
+      if (indeterminate) {
+        bar.classList.add("indeterminate");
+      } else {
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", String(percent));
+      }
+      bar.setAttribute("aria-label", `${job.displayName} の進捗`);
+      item.appendChild(bar);
+      if (actions.cancelDownload) {
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = "キャンセル";
+        cancel.addEventListener("click", () => actions.cancelDownload(job.id));
+        item.appendChild(cancel);
+      }
+      list.appendChild(item);
+    }
+    for (const job of failedJobs) {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = `${job.displayName}: 失敗`;
+      item.appendChild(label);
+      if (actions.retryDownload) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "再試行";
+        retry.addEventListener("click", () => actions.retryDownload(job.id));
+        item.appendChild(retry);
+      }
+      list.appendChild(item);
+    }
+    for (const job of completedJobs) {
+      const item = document.createElement("li");
+      item.textContent = `${job.displayName}: 完了`;
       list.appendChild(item);
     }
     section.appendChild(list);

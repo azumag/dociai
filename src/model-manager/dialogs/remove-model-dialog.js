@@ -108,7 +108,11 @@ export function createRemoveModelDialog({ bridge, document }) {
     async open(modelId) {
       const result = await bridge.localLlm.removal.preview(modelId);
       if (!result.ok) return { ok: false, error: result.error };
-      return { ok: true, element: renderPanel(result.value, modelId) };
+      const element = renderPanel(result.value, modelId);
+      // focus management (#82): 破壊操作の dialog なので confirm ではなく cancel へ初期
+      // focus する。mount 前は focus できないため、呼び出し側が append 後に focus する。
+      const cancelButton = element.children.flatMap((child) => child.children ?? []).find((node) => node.tagName === "button" && node.textContent === "キャンセル") ?? null;
+      return { ok: true, element, initialFocusElement: cancelButton };
     },
     close,
   };
