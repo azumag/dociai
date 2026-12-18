@@ -17,7 +17,7 @@ import { createLegacyNewsAdapter } from "./adapters/legacy-news-adapter.js";
 import { createAcquireStage } from "./stages/acquire-stage.js";
 import { createSelectStage } from "./stages/select-stage.js";
 import { createResearchStage } from "./stages/research-stage.js";
-import { createGenerateStage } from "./stages/generate-stage.js";
+import { createNewsPromptGenerateStage } from "./stages/generate-stage.js";
 import { createQualityStage } from "./stages/quality-stage.js";
 import { createDeliverStage } from "./stages/deliver-stage.js";
 import { deriveIdentityKeys } from "./selection/dedupe-candidates.js";
@@ -265,7 +265,11 @@ export function createNewsPipelineCoordinator({
     acquire: stageOverrides.acquire ?? createAcquireStage({ fetchAll: fetchAllOverride ?? adapter.fetchAll }),
     select: stageOverrides.select ?? createSelectStage({ store, clock, historyStore }),
     research: stageOverrides.research ?? createResearchStage(),
-    generate: stageOverrides.generate ?? createGenerateStage({ adapter }),
+    // issue #194 migration: generate の既定を legacy adapter 委譲からニュース専用
+    // prompt 実装 (#191) へ昇格する。rollback は runtime flag ではなくコード revert
+    // (docs/news-pipeline.md の deprecation 手順参照)。stageOverrides.generate による
+    // 差し替えは引き続き有効。
+    generate: stageOverrides.generate ?? createNewsPromptGenerateStage({ getConnector, log }),
     quality: stageOverrides.quality ?? createQualityStage(),
     deliver: stageOverrides.deliver ?? createDeliverStage({ adapter }),
   };
