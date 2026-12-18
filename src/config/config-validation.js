@@ -56,6 +56,25 @@ export function validateConfigStructure(config) {
     const maxPendingComments = Number(t.maxPendingComments);
     if (!Number.isInteger(maxPendingComments) || maxPendingComments < 1 || maxPendingComments > 200) issues.push(issue(["commentReader", "translation", "maxPendingComments"], "range", "maxPendingComments must be an integer from 1 to 200"));
   }
+  // issue #194: news.pipeline rollout flag。version は 1|2 のみ。1はruntime撤去済みのため
+  // warning (errorにすると旧configが起動不能になる — specの「既存news configを変更せず
+  // 起動できる」に反する)。2以外の未知versionはerror。
+  if (config.news?.pipeline != null) {
+    const pipeline = config.news.pipeline;
+    if (typeof pipeline !== "object" || Array.isArray(pipeline)) {
+      issues.push(issue(["news", "pipeline"], "type.object", "news.pipeline must be an object"));
+    } else {
+      if (pipeline.enabled !== undefined && typeof pipeline.enabled !== "boolean") issues.push(issue(["news", "pipeline", "enabled"], "type.boolean", "enabled must be a boolean"));
+      if (pipeline.version !== undefined) {
+        if (pipeline.version === 1) {
+          issues.push(issue(["news", "pipeline", "version"], "deprecated", "news.pipeline version 1 runtimeは撤去済みです。version 2として動作します", { severity: "warning" }));
+        } else if (pipeline.version !== 2) {
+          issues.push(issue(["news", "pipeline", "version"], "range", "news.pipeline.version must be 1 or 2"));
+        }
+      }
+    }
+  }
+
   // issue #293: streamTopic (只今のトピック)。既定OFFのため enabled 時だけ整合を検査する。
   // 数値レンジと型は topics/news と同じ流儀。connector/persona は空文字 (=既定) を許容し、
   // 指定時は実在する connector/persona を指す必要がある。

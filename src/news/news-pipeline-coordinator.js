@@ -57,6 +57,13 @@ export class NewsPipelineCoordinator {
       this.log("ニュース機能は無効です (news.enabled: false)");
       return { status: PIPELINE_STATUS.SKIPPED, diagnostics: emptyDiagnostics({ mode: news.mode }) };
     }
+    // issue #194: rollout flag。pipeline.enabled=false は「多段pipeline経路を止める」明示的な
+    // opt-outで、news.enabled (機能全体) とは別に残す — pipeline配線の異常時に、機能設定を
+    // 消さず経路だけ切り離せるようにするため。
+    if (news.pipeline?.enabled === false) {
+      this.log("ニュースpipelineは無効です (news.pipeline.enabled: false)");
+      return { status: PIPELINE_STATUS.SKIPPED, diagnostics: emptyDiagnostics({ mode: news.mode }) };
+    }
     if (this.busy) {
       this.log("ニュース処理が進行中のためスキップしました");
       return { status: PIPELINE_STATUS.SKIPPED, diagnostics: emptyDiagnostics({ mode: news.mode }) };

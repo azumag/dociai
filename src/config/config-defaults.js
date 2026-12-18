@@ -78,7 +78,11 @@ export function applyConfigDefaults(config) {
   copy.micMonitor = { enabled: false, threshold: 0.05, minSpeechMs: 150, silenceHoldMs: 800, ...(copy.micMonitor ?? {}) };
   copy.commentReader = commentReaderDefaults(copy.commentReader);
   copy.research = { enabled: false, connector: "", maxResults: 5, ...(copy.research ?? {}) };
-  copy.news = { enabled: false, mode: "topic", maxItems: 3, dedupe: true, randomPersona: false, personas: [], sources: [], ...(copy.news ?? {}), retry: { maxAttempts: 3, initialDelaySeconds: 30, maxDelaySeconds: 900, ...(copy.news?.retry ?? {}) } };
+  // issue #194: 多段pipelineのrollout config。既定 version:2/enabled:true は現行の実動作
+  // (NewsReaderがpipelineへ委譲するfacade) をそのまま宣言したもので、既存configの挙動は
+  // 変わらない。version:1 のruntimeは #187-#193 の段階導入で既に撤去済みのため、1を指定した
+  // configはvalidationで警告を出しつつv2として動く (後退させない)。
+  copy.news = { enabled: false, mode: "topic", maxItems: 3, dedupe: true, randomPersona: false, personas: [], sources: [], ...(copy.news ?? {}), pipeline: { version: 2, enabled: true, ...(copy.news?.pipeline ?? {}) }, retry: { maxAttempts: 3, initialDelaySeconds: 30, maxDelaySeconds: 900, ...(copy.news?.retry ?? {}) } };
   copy.topics = { enabled: false, maxItems: 3, dedupe: true, sources: [], intro: "上のお題について、あなたのキャラクターとして自由にコメントしてください。", style: "雑談のお題として、自然な自分の言葉で自由にコメントする", randomPersona: false, personas: [], ...(copy.topics ?? {}), retry: { maxAttempts: 3, initialDelaySeconds: 30, maxDelaySeconds: 900, ...(copy.topics?.retry ?? {}) } };
   // news.trigger と topics.trigger が同じtriggerを指す設定 ("ニュースと話題どちらかをランダムに
   // 読む"ユースケース) での衝突挙動。既定"both"は両方起動する既存挙動そのものなので、この

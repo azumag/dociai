@@ -131,3 +131,27 @@ test("legacy commentReader voice fields migrate only into their selected engine 
   assert.equal(defaults.excludeAfterMarker, "", "既定は空文字 (機能無効)");
   assert.equal(commentReaderDefaults({ excludeAfterMarker: "ここまで" }).excludeAfterMarker, "ここまで");
 });
+
+// ---- issue #194: news.pipeline rollout config ----
+test("news pipeline defaults: version 2 / enabled true, preserving explicit user values", async () => {
+  const { applyConfigDefaults } = await import("../../src/config/config-defaults.js");
+  const blank = applyConfigDefaults({});
+  assert.equal(blank.news.pipeline.version, 2);
+  assert.equal(blank.news.pipeline.enabled, true);
+  const explicit = applyConfigDefaults({ news: { pipeline: { enabled: false } } });
+  assert.equal(explicit.news.pipeline.enabled, false, "explicit opt-out must survive defaults");
+  assert.equal(explicit.news.pipeline.version, 2);
+});
+
+test("news pipeline validation: version 1 warns (not error), unknown version errors, non-boolean enabled errors", () => {
+  const v1 = validateConfigStructure({ news: { pipeline: { version: 1 } } });
+  const v1issue = v1.issues.find((entry) => entry.path.join(".") === "news.pipeline.version");
+  assert.ok(v1issue, "deprecation issue expected");
+  assert.equal(v1issue.severity, "warning", "v1 must not block startup — spec requires legacy configs keep working");
+  const unknown = validateConfigStructure({ news: { pipeline: { version: 3 } } });
+  assert.ok(unknown.issues.some((entry) => entry.path.join(".") === "news.pipeline.version" && entry.severity !== "warning"), "unknown version must be an error");
+  const badType = validateConfigStructure({ news: { pipeline: { enabled: "yes" } } });
+  assert.ok(badType.issues.some((entry) => entry.path.join(".") === "news.pipeline.enabled"));
+  const v2 = validateConfigStructure({ news: { pipeline: { version: 2, enabled: true } } });
+  assert.ok(!v2.issues.some((entry) => entry.path.join(".") === "news.pipeline.version"), "version 2 is clean");
+});
