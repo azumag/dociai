@@ -401,6 +401,7 @@ function fakeLocalLlmRuntime({ state = { status: "idle" }, capabilities = { avai
     getState() { return state; },
     async load(input) { calls.load.push(input); state = { status: "ready", model: { modelId: input.modelId, contextSize: 4096 } }; return state.model; },
     async unload() {},
+    tokenize(text) { return Math.ceil(text.length / 4); },
     async *generate(input, context) {
       calls.generate.push({ input, requestId: context.requestId });
       for (const event of events) yield { ...event, requestId: context.requestId };
@@ -506,4 +507,42 @@ test("createConnector in Browser returns explicit unavailable connector for loca
   const connector = createConnector("local1", { provider: "local-gguf", model: "model-a" });
   assert.equal(connector.provider, "local-gguf");
   await assert.rejects(() => connector.chat([{ role: "user", content: "hi" }]), /Electron 版でのみ利用できます/);
+});
+
+test("AiService local-gguf: over-budget prompts are tail-preserved trimmed to the resident model's token budget (#48)", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      // small context (256 tokens) — budget = 256 - maxTokens - 64 template margin
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 256 } },
+      events: [{ type: "done", text: "ok", metrics: { promptTokens: 100, generatedTokens: 2 } }],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    const instruction = "# 依頼\nこれに答えて";
+    const longUser = "古い文脈。".repeat(300) + "\n\n" + instruction; // ~1500 chars ≈ 375 tokens at 4 chars/token
+    const result = await service.chat({ connectorId: "local1", requestId: "local1-trim", messages: [{ role: "system", content: "sys" }, { role: "user", content: longUser }], options: {} });
+    assert.equal(result.text, "ok");
+    const sent = runtime.calls.generate[0].input.messages;
+    assert.equal(sent[0].content, "sys", "system untouched");
+    assert.ok(sent[1].content.length < longUser.length, "user content trimmed");
+    assert.ok(sent[1].content.endsWith(instruction), "tail (instruction) preserved");
+    assert.ok(sent[1].content.startsWith("(前略"), "trim marker present");
+    const sentTokens = runtime.calls.generate[0].input.messages.reduce((sum, m) => sum + Math.ceil(m.content.length / 4), 0);
+    assert.ok(sentTokens <= 256, `fits small context budget: ${sentTokens}`);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("AiService local-gguf: under-budget prompts pass through unmodified", async () => {
+  const { modules, directory } = await loadModules();
+  try {
+    const { configRepository, secretStore } = dependencies({ local1: { provider: "local-gguf", model: "model-a" } });
+    const runtime = fakeLocalLlmRuntime({
+      state: { status: "ready", model: { modelId: "model-a", contextSize: 4096 } },
+      events: [{ type: "done", text: "ok", metrics: { promptTokens: 3, generatedTokens: 1 } }],
+    });
+    const service = new modules.AiService(configRepository, secretStore, async () => { throw new Error("fetch must not be used"); }, () => {}, runtime);
+    await service.chat({ connectorId: "local1", requestId: "local1-short", messages: [{ role: "user", content: "短いプロンプト" }], options: {} });
+    assert.equal(runtime.calls.generate[0].input.messages[0].content, "短いプロンプト");
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
