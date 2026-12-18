@@ -27,6 +27,12 @@ import { OverlayPreviewController } from "../../overlay-preview/overlay-preview-
 
 const KIND_LABEL = { "ai-response": "AI応答", "template-speech": "テンプレ発話", "overlay-cue": "オーバーレイcue" };
 
+function cssEscape(value) {
+  // globalThis.CSS is browser-only; the node test harness has none. config paths here are
+  // alphanumeric+dot+underscore, for which escaping is identity — the fallback is exact.
+  return globalThis.CSS?.escape ? CSS.escape(value) : String(value).replace(/"/g, '\"');
+}
+
 function pathJoin(...parts) {
   return parts.filter((part) => part !== undefined && part !== null && part !== "").join(".");
 }
@@ -110,10 +116,62 @@ const overlayEditorState = { aspectLock: { enabled: false }, previewStage: null 
 function renderOverlayCueEditor(body, action, { path, onStructuralChange, overlayAssetsApi }, document) {
   overlayEditorState.previewStage = null;
   const cue = action.cue && typeof action.cue === "object" && !Array.isArray(action.cue) ? action.cue : (action.cue = { visual: { assetId: "overlay-image" } });
+  // live side-effects WITHOUT a full structural re-render: a wholesale re-render on every
+  // keystroke would destroy the input being typed into (focus loss), which is exactly why the
+  // editor's `set()` historically only mutates the draft. the canvas rectangle and validation
+  // panel are instead patched in place — keyboard input and drag stay visually equivalent.
+  const live = { layout: null, validationPanel: null };
+  const refreshValidation = () => {
+    if (!live.validationPanel) return;
+    const result = validateOverlayCueConfig(cue);
+    live.validationPanel.replaceChildren();
+    if (result.issues.length === 0) {
+      live.validationPanel.textContent = "validation: OK";
+      live.validationPanel.dataset.state = "ok";
+      return;
+    }
+    live.validationPanel.dataset.state = "error";
+    const list = document.createElement("ul");
+    for (const issue of result.issues) {
+      const item = document.createElement("li");
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "overlay-validation-link";
+      const fieldPath = pathJoin(path, "cue", ...(issue.path ?? []));
+      link.textContent = `${issue.severity === "warning" ? "警告" : "エラー"}: ${issue.message} (${fieldPath || "cue"})`;
+      link.addEventListener("click", () => {
+        const target = body.querySelector(`[data-config-path="${cssEscape(fieldPath)}"]`) ?? body.querySelector(`[data-config-path^="${cssEscape(pathJoin(path, "cue"))}"]`);
+        if (target) {
+          target.scrollIntoView?.({ block: "center" });
+          target.focus?.();
+        }
+      });
+      item.append(link);
+      list.append(item);
+    }
+    live.validationPanel.append(list);
+  };
   const set = (section, field, value) => {
     cue[section] ??= {};
+    const previousValue = cue[section][field];
     if (value === null) delete cue[section][field];
     else cue[section][field] = value;
+    // aspect ratio lock: width/height edits scale the sibling dimension proportionally to the
+    // ratio the pair had just BEFORE this edit. a missing previous or sibling dimension means
+    // there is no ratio to preserve yet, so the lock is a no-op until both exist.
+    if (section === "visual" && overlayEditorState.aspectLock.enabled && (field === "width" || field === "height") && typeof value === "number" && value > 0) {
+      const sibling = field === "width" ? "height" : "width";
+      const siblingValue = cue.visual?.[sibling];
+      if (typeof previousValue === "number" && previousValue > 0 && typeof siblingValue === "number" && siblingValue > 0) {
+        cue.visual[sibling] = Math.max(1, Math.round(value * (siblingValue / previousValue)));
+        // patch the sibling input in place — a full re-render here would yank focus away from
+        // the field being typed into, the same reason `set()` never re-renders wholesale.
+        const siblingInput = body.querySelector?.(`[data-config-path="${cssEscape(pathJoin(path, `cue.visual.${sibling}`))}"]`);
+        if (siblingInput && siblingInput.tagName === "INPUT") siblingInput.value = String(cue.visual[sibling]);
+      }
+    }
+    live.layout?.refresh?.();
+    refreshValidation();
   };
   const sectionTitle = (title) => {
     const heading = document.createElement("h4");
@@ -197,40 +255,18 @@ function renderOverlayCueEditor(body, action, { path, onStructuralChange, overla
     const layoutHost = document.createElement("div");
     body.append(layoutHost);
     const layout = renderOverlayLayoutEditor(layoutHost, cue, { document, onStructuralChange, aspectLock: overlayEditorState.aspectLock });
+    live.layout = layout;
     if (layout?.canvas) overlayEditorState.previewStage = layout.canvas;
   }
 
   // validation: the same validator the save pipeline uses, rendered with focus navigation —
   // clicking an issue scrolls/focuses the owning field instead of leaving the operator hunting.
-  const validation = validateOverlayCueConfig(cue);
+  // the panel is live: `set()` re-renders it in place on every edit (see refreshValidation).
   const issuePanel = document.createElement("div");
   issuePanel.className = "overlay-validation-panel";
   issuePanel.setAttribute("role", "status");
-  if (validation.issues.length === 0) {
-    issuePanel.textContent = "validation: OK";
-    issuePanel.dataset.state = "ok";
-  } else {
-    issuePanel.dataset.state = "error";
-    const list = document.createElement("ul");
-    for (const issue of validation.issues) {
-      const item = document.createElement("li");
-      const link = document.createElement("button");
-      link.type = "button";
-      link.className = "overlay-validation-link";
-      const fieldPath = pathJoin(path, "cue", ...(issue.path ?? []));
-      link.textContent = `${issue.severity === "warning" ? "警告" : "エラー"}: ${issue.message} (${fieldPath || "cue"})`;
-      link.addEventListener("click", () => {
-        const target = body.querySelector(`[data-config-path="${CSS.escape(fieldPath)}"]`) ?? body.querySelector(`[data-config-path^="${CSS.escape(pathJoin(path, "cue"))}"]`);
-        if (target) {
-          target.scrollIntoView?.({ block: "center" });
-          target.focus?.();
-        }
-      });
-      item.append(link);
-      list.append(item);
-    }
-    issuePanel.append(list);
-  }
+  live.validationPanel = issuePanel;
+  refreshValidation();
   body.append(issuePanel);
 
   // preview controls — explicit user gesture starts playback (the autoplay answer for preview,
@@ -270,6 +306,7 @@ function renderOverlayCueEditor(body, action, { path, onStructuralChange, overla
   if (!controllerProbe?.getPlaybackHandle) {
     previewButton.disabled = true;
     burstButton.disabled = true;
+    stopButton.disabled = true;
     previewStatus.textContent = "Electron版のみ利用可能（asset serviceがありません）";
   } else if (!overlayEditorState.previewStage) {
     previewButton.disabled = true;
