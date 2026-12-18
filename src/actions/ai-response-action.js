@@ -97,7 +97,7 @@ export async function runAiResponseAction({
     runtime.guard(request.context);
     const text = sanitizeInlineText(response?.text ?? "", { maxChars: maxOutputChars });
     if (!text) throw Object.assign(new Error("AI応答が空でした"), { kind: "empty" });
-    return { ok: true, text, debugText, finishReason: response?.finishReason ?? null };
+    return { ok: true, text, debugText, finishReason: response?.finishReason ?? null, usage: response?.usage ?? null };
   } catch (error) {
     if (isCancellation(error)) return { ok: false, cancelled: true, error, debugText };
     return { ok: false, cancelled: false, error, debugText };

@@ -340,3 +340,30 @@ test("SimulationView: a completed run calls onOpenTrace with the recorded entry 
   assert.equal(opened.length, 1);
   assert.equal(opened[0], view.lastEntry.id);
 });
+
+test("renderTriggerTraceDrawer: execution rows render usage metrics when present (#48)", async () => {
+  const { renderTriggerTraceDrawer } = await import("../../src/twitch-ui/history/trigger-trace-drawer.js");
+  const document = createFakeDocument();
+  const root = document.createElement("div");
+  const usage = { promptTokens: 100, completionTokens: 20, totalTokens: 120, tokensPerSecond: 8.42, backend: "cpu" };
+  const entry = {
+    status: "handled",
+    context: "simulation",
+    trace: {
+      ok: true,
+      matches: [],
+      skipped: [],
+      plans: [],
+      planSkips: [],
+      results: [
+        { status: "executed", kind: "ai-response", text: "応答", usage },
+        { status: "executed", kind: "template-speech", text: "テンプレ" },
+      ],
+    },
+    secretsKeys: [],
+  };
+  renderTriggerTraceDrawer(root, entry, {}, document);
+  const rows = root.querySelectorAll("li").map((li) => li.textContent);
+  assert.ok(rows.some((text) => text.includes("120 tokens") && text.includes("8.4 tok/s") && text.includes("backend: cpu")), `usage rendered: ${JSON.stringify(rows)}`);
+  assert.ok(rows.some((text) => text.includes("テンプレ") && !text.includes("tokens")), "usage-free results render no metrics suffix");
+});

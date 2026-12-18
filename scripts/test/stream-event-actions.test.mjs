@@ -967,3 +967,24 @@ test("simulateStreamEvent: overrides on a fixture (e.g. custom bits/message) are
   assert.equal(goodOverride.ok, true);
   assert.equal(goodOverride.event.data.bits, 999);
 });
+
+test("ActionRunner: executed ai-response results carry usage metrics for trace diagnostics (#48)", async () => {
+  const usage = { promptTokens: 100, completionTokens: 20, totalTokens: 120, tokensPerSecond: 8.4, backend: "cpu" };
+  const { runner, runtime, trace } = makeRunner({ connectors: { c1: { chat: async () => ({ text: "了解です!", usage }) } } });
+  const event = baseEvent("cheer", { bits: 10, message: "hi" });
+  const plan = makePlan(event, { id: "a1", kind: "ai-response", personaId: "p1" }, { generation: runtime.generations.current() });
+
+  const result = await runner.execute(plan, { speak: false, notifyObs: false, mockAi: false });
+  assert.equal(result.status, "executed");
+  assert.deepEqual(result.usage, usage, "usage is spread onto the result object via extra");
+  assert.deepEqual(trace.list().find((entry) => entry.status === "executed")?.usage, usage, "trace entry carries usage");
+});
+
+test("ActionRunner: connector without usage leaves result usage-free", async () => {
+  const { runner, runtime } = makeRunner();
+  const event = baseEvent("cheer", { bits: 10, message: "hi" });
+  const plan = makePlan(event, { id: "a1", kind: "ai-response", personaId: "p1" }, { generation: runtime.generations.current() });
+  const result = await runner.execute(plan, { speak: false, notifyObs: false, mockAi: false });
+  assert.equal(result.status, "executed");
+  assert.equal(result.usage, undefined);
+});

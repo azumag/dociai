@@ -215,7 +215,9 @@ export class ActionRunner {
       }
       this.dispatch({ type: "action-final", plan, persona, text: outcome.text, context, triggerId: plan.triggerId, contentLabel: event?.kind ?? null, contentTitle: display?.summary ?? null });
       this.#speakAndNotify({ plan, persona, text: outcome.text, context, speak, notifyObs, source: "ai-response", voiceAvailable: availability.voiceAvailable });
-      const result = this.#result(plan, { status: "executed", text: outcome.text, context, personaId: persona?.id ?? null });
+      // #48: usage metrics (tokens/tok-per-sec/backend) は trigger trace の診断表示へ載せる —
+      // console の response-final 経路 (#336) と同じ情報を twitch イベント経路でも確認できるように。
+      const result = this.#result(plan, { status: "executed", text: outcome.text, context, personaId: persona?.id ?? null, extra: outcome.usage ? { usage: outcome.usage } : null });
       this.#trace(result);
       return result;
     }
