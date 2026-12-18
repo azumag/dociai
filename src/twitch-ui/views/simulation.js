@@ -21,6 +21,7 @@ import { SIMULATION_FIXTURE_KINDS, buildFixtureEvent } from "../simulation/fixtu
 import { simulateStreamEvent } from "../../simulation/stream-event-simulator.js";
 import { buildOverridesFromDraft, renderSimulationForm } from "../simulation/simulation-form.js";
 import { renderSimulationResult } from "../simulation/simulation-result.js";
+import { OverlayPreviewController } from "../../overlay-preview/overlay-preview-controller.js";
 
 /** Real `EventTriggerConfig[]`, from the CURRENT config's `eventTriggers` map — never a hardcoded/
  * separate rule list, so a simulation run exercises exactly what the operator has actually
@@ -45,6 +46,12 @@ export class SimulationView {
     this.running = false;
     this.lastEntry = null;
     this.root = null;
+    // issue #203: opt-in overlay preview. default OFF — simulation stays non-visual unless the
+    // operator explicitly asks, and even then playback goes ONLY to the local preview surface
+    // (structurally incapable of reaching production OBS — see overlay-preview-transport.js).
+    this.overlayPreviewEnabled = false;
+    this.previewController = null;
+    this.previewStatus = "";
   }
 
   /** Public (not `#private`) so a test can `await` a run's full outcome directly — mirrors
@@ -69,6 +76,7 @@ export class SimulationView {
       });
       this.lastEntry = this.historyStore.recordSimulation({ event: result.event ?? event, result });
       this.log(`simulation実行: fixture=${this.fixtureKind} productionEquivalent=${productionEquivalent}`, "info");
+      if (this.overlayPreviewEnabled) void this.#playOverlayPreview(result);
       return this.lastEntry;
     } finally {
       this.running = false;
@@ -118,5 +126,91 @@ export class SimulationView {
     const resultRoot = document.createElement("div");
     renderSimulationResult(resultRoot, this.lastEntry, { getConfig: this.getConfig, onOpenTrace: (id) => this.onOpenTrace(id) }, document);
     root.append(resultRoot);
+
+    // issue #203: overlay preview opt-in. the toggle is explicit and the surface only appears
+    // while enabled; Browser mode (no Main asset service) disables it with the reason visible.
+    const previewSection = document.createElement("div");
+    previewSection.className = "simulation-overlay-preview";
+    const toggleLabel = document.createElement("label");
+    toggleLabel.className = "field-inline";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = this.overlayPreviewEnabled;
+    const assetsApi = globalThis.window?.dociai?.overlayAssets;
+    if (!assetsApi?.getPlaybackHandle) toggle.disabled = true;
+    toggle.addEventListener("change", () => {
+      this.overlayPreviewEnabled = toggle.checked;
+      if (!toggle.checked) this.#disposePreview();
+      this.render(root);
+    });
+    toggleLabel.append(toggle, document.createTextNode(" OBS演出をpreview（local preview surfaceのみ・本番OBSへは送りません）"));
+    previewSection.append(toggleLabel);
+    if (!assetsApi?.getPlaybackHandle) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Electron版のみ利用可能（asset serviceがありません）";
+      previewSection.append(note);
+    }
+    if (this.overlayPreviewEnabled) {
+      const stage = document.createElement("div");
+      stage.className = "overlay-layout-canvas simulation-preview-stage";
+      previewSection.append(stage);
+      this.previewStageElement = stage;
+      if (this.previewStatus) {
+        const status = document.createElement("p");
+        status.className = "muted";
+        status.setAttribute("role", "status");
+        status.textContent = this.previewStatus;
+        previewSection.append(status);
+      }
+    } else {
+      this.previewStageElement = null;
+    }
+    root.append(previewSection);
+  }
+
+  #ensurePreviewController() {
+    if (!this.previewStageElement) return null;
+    if (this.previewController && !this.previewController.disposed && this.previewController.stage === this.previewStageElement) return this.previewController;
+    this.previewController?.dispose?.();
+    this.previewController = new OverlayPreviewController({
+      stage: this.previewStageElement,
+      document: this.document,
+      overlayAssetsApi: globalThis.window?.dociai?.overlayAssets ?? null,
+    });
+    return this.previewController;
+  }
+
+  #disposePreview() {
+    this.previewController?.dispose?.();
+    this.previewController = null;
+    this.previewStatus = "";
+  }
+
+  async #playOverlayPreview(result) {
+    const plans = result?.trace?.plans ?? result?.plans ?? [];
+    const overlayPlans = plans.filter((plan) => plan?.action?.kind === "overlay-cue" || plan?.kind === "overlay-cue");
+    if (overlayPlans.length === 0) {
+      this.previewStatus = "overlay-cueのplanはありませんでした";
+      if (this.root) this.render(this.root);
+      return;
+    }
+    const controller = this.#ensurePreviewController();
+    if (!controller) return;
+    if (!controller.available) {
+      this.previewStatus = "asset serviceがないためpreviewできません";
+      if (this.root) this.render(this.root);
+      return;
+    }
+    let played = 0;
+    for (const plan of overlayPlans) {
+      const cueConfig = plan.action?.cue ?? plan.cue;
+      if (!cueConfig) continue;
+      const outcome = await controller.preview(cueConfig);
+      if (outcome?.status === "executed" || outcome?.status === "queued") played++;
+    }
+    this.previewStatus = `overlay preview: ${played}/${overlayPlans.length}件を再生`;
+    // do NOT re-render here — re-rendering would replace the stage element mid-playback and
+    // detach the very cues being previewed. the status text updates on the next natural render.
   }
 }

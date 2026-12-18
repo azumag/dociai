@@ -469,7 +469,8 @@ test("rule-summary: condition/budget/action summaries and validation counts", ()
   assert.equal(summarizeBudget({}), "-");
   assert.equal(summarizeBudget({ cooldown: { cooldownMs: 30000, keyBy: ["actor"] }, rateLimit: { windowMs: 60000, maxActions: 5, overflowPolicy: "drop" } }), "CD 30s/actor / RL 5/60s→drop");
   assert.equal(summarizeActions({ actions: [{ kind: "ai-response", personaId: "p1" }, { kind: "template-speech" }] }), "AI:p1, テンプレ発話");
-  assert.equal(summarizeActions({ actions: [{ kind: "overlay-cue", cue: { visual: { assetId: "a" }, audio: { assetId: "b" } } }] }), "Overlay:画像+音声");
+  // issue #203 enriched the overlay summary to media/transition/duration/policy — defaults fill the omitted timing
+assert.equal(summarizeActions({ actions: [{ kind: "overlay-cue", cue: { visual: { assetId: "a" }, audio: { assetId: "b" } } }] }), "OBS演出(画像+音声/fade/2.5秒/queue)");
   assert.deepEqual(summarizeValidation([{ severity: "error" }, { severity: "warning" }, { severity: "warning" }]), { errors: 1, warnings: 2 });
 });
 

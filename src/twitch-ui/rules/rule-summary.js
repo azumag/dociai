@@ -56,7 +56,14 @@ export function summarizeActions(rule) {
   if (actions.length === 0) return "(actionなし)";
   return actions.map((action) => {
     if (action.kind === "ai-response") return `AI:${action.personaId || "(未選択)"}`;
-    if (action.kind === "overlay-cue") return `Overlay:${[action.cue?.visual && "画像", action.cue?.audio && "音声"].filter(Boolean).join("+") || "(未設定)"}`;
+    if (action.kind === "overlay-cue") {
+      // issue #203: media種別/transition/合計時間/policy の要約（例: OBS演出(画像+音声/fade/2.5秒/queue)）
+      const cue = action.cue ?? {};
+      const media = [cue.visual && "画像", cue.audio && "音声"].filter(Boolean).join("+") || "(未設定)";
+      const totalMs = (cue.timing?.enterMs ?? 250) + (cue.timing?.holdMs ?? 2000) + (cue.timing?.exitMs ?? 250);
+      const seconds = Math.round(totalMs / 100) / 10;
+      return `OBS演出(${media}/${cue.transition?.enter ?? "fade"}/${seconds}秒/${cue.policy?.mode ?? "queue"})`;
+    }
     return "テンプレ発話";
   }).join(", ");
 }
