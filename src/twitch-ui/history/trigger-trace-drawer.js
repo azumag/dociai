@@ -213,7 +213,17 @@ function renderExecutionSection(document, trace, scrub) {
     const text = result.text ? ` — "${scrub(result.text)}"` : "";
     const error = result.error?.message ? ` (error: ${scrub(result.error.message)})` : "";
     const reason = result.reason ? ` (理由: ${result.reason})` : "";
-    item.textContent = `${label}${text}${reason}${error}`;
+    // #48: usage metrics — console の応答ログ (#336) と同じ診断情報を trigger trace にも。
+    // 数値/backend 名だけなので secret ではなく scrub 対象外。usage のない provider では何も足さない。
+    const usageParts = [];
+    if (result.usage) {
+      const totalTokens = result.usage.totalTokens ?? result.usage.total_tokens;
+      if (typeof totalTokens === "number" && totalTokens > 0) usageParts.push(`${totalTokens} tokens`);
+      if (typeof result.usage.tokensPerSecond === "number") usageParts.push(`${result.usage.tokensPerSecond.toFixed(1)} tok/s`);
+      if (result.usage.backend) usageParts.push(`backend: ${result.usage.backend}`);
+    }
+    const usage = usageParts.length ? ` [${usageParts.join(" · ")}]` : "";
+    item.textContent = `${label}${text}${reason}${error}${usage}`;
     list.append(item);
   }
   box.append(list);
