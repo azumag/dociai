@@ -1,0 +1,21 @@
+{
+  "id": "chinese-mixed-output",
+  "category": "中国語混入output",
+  "candidate": {
+    "title": "半導体の輸出規制",
+    "description": "輸出規制が強化された。",
+    "guid": "fx-c1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "modelOutputs": [
+    "===TITLE===\n半導体の輸出規制\n===BODY===\n半导体出口管制措施将进一步加强。対象は先端製造装置で、来月から適用されます。企業は許可申請が必要になりますが、手続きの詳細は今後公表される予定です。経済産業省が発表しました。国内の製造業界からは部品調達への影響を心配する声が出ています。政府は産業への影響を最小限に抑えるため、相談窓口を設置すると説明しています。今後の運用の詳細は関係省庁で調整が続けられています。\n===SUMMARY===\n半導体の輸出規制\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [
+      "kanji_only_sentence"
+    ],
+    "note": "半导体出口管制を强化 は漢字のみの中国語的文"
+  }
+}

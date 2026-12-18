@@ -1,0 +1,21 @@
+{
+  "id": "english-mixed-output",
+  "category": "英語混入output",
+  "candidate": {
+    "title": "円相場が変動",
+    "description": "円相場が大きく変動した。",
+    "guid": "fx-e1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "modelOutputs": [
+    "===TITLE===\n円相場が変動\n===BODY===\nThe yen moved sharply against the dollar in Tokyo trading today as investors reacted to the central bank decision. 市場では介入への警戒も高まっています。輸出企業の業績への影響を見極めようと、機関投資家の動きも活発になっています。アナリストからは今後の金融政策の方向性を読み解く材料になるとして、次回の会合での声明文にも注目が集まっています。個人の海外旅行や輸入物価にも影響が出る可能性があります。\n===SUMMARY===\n円相場が変動\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [
+      "long_english_segment"
+    ],
+    "note": "長い英語segmentはrewrite対象"
+  }
+}

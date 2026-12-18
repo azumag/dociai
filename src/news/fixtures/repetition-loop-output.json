@@ -1,0 +1,20 @@
+{
+  "id": "repetition-loop-output",
+  "category": "repetition loop",
+  "candidate": {
+    "title": "物価が上昇",
+    "description": "物価が上昇した。",
+    "guid": "fx-r1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "modelOutputs": [
+    "===TITLE===\n物価が上昇\n===BODY===\n物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。物価が上昇しています。\n===SUMMARY===\n物価が上昇\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [
+      "sentence_repetition"
+    ]
+  }
+}

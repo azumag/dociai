@@ -1,0 +1,24 @@
+{
+  "id": "foreign-article-japanese-output",
+  "category": "外国語記事と自然な日本語タイトル",
+  "candidate": {
+    "title": "EU approves new AI transparency rules",
+    "description": "The European Parliament approved new transparency requirements for AI systems.",
+    "guid": "fx-f1",
+    "sourceName": "mock-en"
+  },
+  "mode": "simple",
+  "research": {
+    "facts": [
+      "The European Parliament approved new transparency requirements for AI systems"
+    ],
+    "background": []
+  },
+  "modelOutputs": [
+    "===TITLE===\nEUがAI透明性ルールを承認\n===BODY===\nヨーロッパ議会がAIシステムへの新しい透明性要件を承認しました。開発者は学習データの概要を公開することが求められます。高リスクと分類されるシステムでは、性能評価の結果や既知の限界についても文書化が義務付けられます。施行は段階的に行われ、中小企業には準備期間が長めに設定される見込みです。違反した場合には売上高に応じた制裁金が科される可能性があるとされています。業界団体からは中小の開発者への負担を懸念する声が上がっている一方、消費者団体は利用者の保護が進むとして歓迎しています。\n===SUMMARY===\nEUがAI透明性ルールを承認\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": []
+  }
+}
