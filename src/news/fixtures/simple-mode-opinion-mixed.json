@@ -1,0 +1,27 @@
+{
+  "id": "simple-mode-opinion-mixed",
+  "category": "simple modeへの意見混入",
+  "candidate": {
+    "title": "税率の引き上げが決定",
+    "description": "税率引き上げが決定した。",
+    "guid": "fx-o1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "research": {
+    "facts": [
+      "税率の引き上げが決定した"
+    ],
+    "background": []
+  },
+  "modelOutputs": [
+    "===TITLE===\n税率の引き上げが決定\n===BODY===\n税率の引き上げが決定しました。私はこの政策は間違っていると思います。国民の負担が増えるだけです。政府は社会保障の財源を確保するためだと説明していますが、本当にそうでしょうか。むしろ歳出の無駄を削るべきだと考えます。来年度から段階的に実施される予定で、中小企業への配慮措置も検討されているということです。与党内からも慎重論が出ており、国会の審議では野党との論戦が予想されています。\n===SUMMARY===\n税率の引き上げが決定\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [
+      "simple_mode_opinion"
+    ],
+    "note": "simple modeは事実のみ。意見・評価は検出されるべき"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "id": "same-topic-different-headlines",
+  "category": "同一topicの別見出し",
+  "candidate": {
+    "title": "【速報】日銀が金利を据え置き",
+    "description": "日本銀行が政策金利を据え置いた。",
+    "guid": "fx-d1",
+    "sourceName": "mock-a"
+  },
+  "sameTopicAs": {
+    "title": "速報: 日銀が金利を据え置き",
+    "topicKeyExpectedMatch": true
+  },
+  "mode": "simple",
+  "modelOutputs": [],
+  "expected": {
+    "spam": false,
+    "note": "prefix/装飾だけが違う見出しは topicKey 正規化で同一keyになるべき"
+  }
+}

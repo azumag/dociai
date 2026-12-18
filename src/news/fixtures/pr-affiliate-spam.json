@@ -1,0 +1,16 @@
+{
+  "id": "pr-affiliate-spam",
+  "category": "PR/affiliate/SEO spam",
+  "candidate": {
+    "title": "【PR】今だけ50% off 割引コード配布中",
+    "description": "タイアップ記事です。今すぐ購入するとクーポンがもらえます。",
+    "guid": "fx-s1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "modelOutputs": [],
+  "expected": {
+    "spam": true,
+    "selected": false
+  }
+}

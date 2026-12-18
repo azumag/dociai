@@ -1,0 +1,27 @@
+{
+  "id": "ungrounded-numbers-in-output",
+  "category": "数値・日付を含むニュース (hallucinated numbers)",
+  "candidate": {
+    "title": "輸出額が前年比で増加",
+    "description": "財務省の発表で輸出額が増加した。",
+    "guid": "fx-n1",
+    "sourceName": "mock"
+  },
+  "mode": "simple",
+  "research": {
+    "facts": [
+      "輸出額は前年同月比3.2%増だった"
+    ],
+    "background": []
+  },
+  "modelOutputs": [
+    "===TITLE===\n輸出額が増加\n===BODY===\n財務省の発表によると、輸出額は前年同月比で12.5%増加しました。2025年11月の速報値で、自動車と半導体がけん引しました。これは3か月連続の増加です。地域別ではアジア向けが好調で、設備投資の回復を背景に工作機械の輸出も伸びたということです。一方で円安の影響で輸入額も増えており、貿易収支の改善幅は限定的だと分析されています。来月以降も同じ傾向が続くかどうかが注目されています。\n===SUMMARY===\n輸出額が増加\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [
+      "ungrounded_number"
+    ],
+    "note": "12.5%・2025・11月・3か月はresearchに無い数値なので検出されるべき"
+  }
+}

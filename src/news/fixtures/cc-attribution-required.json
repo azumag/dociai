@@ -1,0 +1,33 @@
+{
+  "id": "cc-attribution-required",
+  "category": "required CC attribution",
+  "candidate": {
+    "title": "気象データの公開",
+    "description": "気象データが公開された。",
+    "guid": "fx-a1",
+    "sourceName": "cc-source",
+    "requiresAttribution": true
+  },
+  "mode": "simple",
+  "research": {
+    "facts": [
+      "気象データが公開された"
+    ],
+    "background": [],
+    "sources": [
+      {
+        "id": "s1",
+        "url": "https://example.com/cc-data"
+      }
+    ]
+  },
+  "modelOutputs": [
+    "===TITLE===\n気象データの公開\n===BODY===\n気象データが公開されました。研究機関が長期間の観測記録を整理し、誰でも利用できる形で提供を始めました。分析用のツールも一緒に公開されています。今後も定期的に更新される予定です。教育現場での活用も期待されていて、授業で使える教材例も公開される見込みです。データの形式は一般的な表計算ソフトでも扱えるように配慮されています。利用にあたっては出典の表示が求められています。研究機関は今後も公開範囲を広げたいとしています。\n===SUMMARY===\n気象データの公開\n===ENTITIES===\n\n===SOURCE_IDS===\n"
+  ],
+  "expected": {
+    "spam": false,
+    "qualityCodes": [],
+    "attributionCount": 1,
+    "note": "attribution required source は出典表示が1件必要"
+  }
+}
