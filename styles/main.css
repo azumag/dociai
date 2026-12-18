@@ -2162,3 +2162,15 @@ body.obs.transparent { background: transparent; }
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
+
+/* issue #305: standalone overlay asset manager rows */
+.overlay-asset-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.overlay-asset-row .overlay-asset-name { font-weight: 600; }
+.overlay-asset-row .overlay-asset-usage { flex: 1 1 auto; }
