@@ -141,6 +141,10 @@ flowchart TD
 ./scripts/create-github-issues.sh
 ```
 
+## ニュース pipeline
+
+- [ニュースpipelineの構成と運用](docs/news-pipeline.md) — 多段品質保証 (spam/dedupe/research/quality/attribution) の mode・retry・履歴 semantics
+
 ## 配信演出
 
 - [OBS演出（overlay-cue）利用ガイド](docs/obs-overlay-events.md) — Twitch チャネルポイント等に画像・効果音・transition 演出を連動させる機能（**Electron 版のみ**）。OBS 透明ウィンドウへの取り込みと音声取り込みの手順つき
